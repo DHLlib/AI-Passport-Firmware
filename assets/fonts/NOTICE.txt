@@ -1,0 +1,13 @@
+CJK font subset for the Agent Link notification UI
+==================================================
+
+Source font: Noto Sans SC (variable), SIL Open Font License 1.1.
+Local conversion source: C:\Windows\Fonts\NotoSansSC-VF.ttf
+Converter: lv_font_conv 1.5.2
+Inventory: app_font_symbols.txt (ASCII + GB2312 Hanzi and punctuation + arrows/ellipsis)
+Sizes: 16 px and 20 px, 4 bpp, LVGL 9 format, uncompressed.
+
+The generated C files are app_font_16_cjk.c and app_font_20_cjk.c.
+Before redistributing the firmware, include the SIL Open Font License 1.1 text
+and keep this provenance note. The subset covers GB2312, not every Unicode CJK
+character; dynamic text outside that inventory falls back to a placeholder.

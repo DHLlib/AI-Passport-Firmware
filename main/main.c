@@ -39,6 +39,8 @@ static const demo_entry_t DEMOS[] = {
       .key = demo_ble_key, .start = demo_ble_start, .stop = demo_ble_stop },
     { .name = "Low Power", .enter = demo_low_power_enter, .exit = demo_low_power_exit,
       .key = demo_low_power_key, .start = demo_low_power_start, .stop = demo_low_power_stop },
+    { .name = "Agent Link", .enter = demo_agent_notify_enter, .exit = demo_agent_notify_exit,
+      .key = demo_agent_notify_key, .start = demo_agent_notify_start, .stop = demo_agent_notify_stop },
 };
 #define DEMO_COUNT (sizeof(DEMOS) / sizeof(DEMOS[0]))
 #define INPUT_QUEUE_DEPTH 8
@@ -267,6 +269,7 @@ void app_main(void) {
     s_ok[4] = true;                                    // 页面内按需初始化并显示错误
     s_ok[5] = true;
     s_ok[6] = true;
+    s_ok[7] = true;                                    // Agent Link 页面内启动/显示错误
 
     if (bsp_lvgl_lock(1000)) {
         enter_menu();
