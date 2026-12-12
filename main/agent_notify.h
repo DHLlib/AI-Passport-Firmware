@@ -8,10 +8,11 @@
 
 #define AGENT_NOTIFY_TITLE_MAX 64
 #define AGENT_NOTIFY_SUMMARY_MAX 384
-#define AGENT_NOTIFY_SESSION_MAX 8
+#define AGENT_NOTIFY_SESSION_MAX 12
 #define AGENT_NOTIFY_SESSION_ID_MAX 40
 #define AGENT_NOTIFY_PROJECT_MAX 48
 #define AGENT_NOTIFY_SESSION_LABEL_MAX 48
+#define AGENT_NOTIFY_SOURCE_NAME_MAX 24
 
 typedef enum {
     AGENT_NOTIFY_INFO = 0,
@@ -28,6 +29,7 @@ typedef enum {
 
 typedef struct {
     char id[AGENT_NOTIFY_SESSION_ID_MAX];
+    char source[AGENT_NOTIFY_SOURCE_NAME_MAX];
     char project[AGENT_NOTIFY_PROJECT_MAX];
     char session[AGENT_NOTIFY_SESSION_LABEL_MAX];
     agent_notify_session_state_t state;

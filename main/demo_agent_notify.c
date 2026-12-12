@@ -159,11 +159,13 @@ static void rebuild_board(const agent_notify_board_t *board)
     }
 
     int y = 2;
+    char source[AGENT_NOTIFY_SOURCE_NAME_MAX] = "";
     char project[AGENT_NOTIFY_PROJECT_MAX] = "";
 
     for (int i = 0; i < board->count; ++i) {
         const agent_notify_session_t *session = &board->sessions[i];
-        if (strcmp(project, session->project) != 0) {
+        const char *agent = session->source[0] ? session->source : "Agent";
+        if (strcmp(source, agent) != 0 || strcmp(project, session->project) != 0) {
             if (i > 0) y += 8;
             lv_obj_t *band = lv_obj_create(s_board);
             lv_obj_set_pos(band, 8, y - 2);
@@ -176,9 +178,12 @@ static void rebuild_board(const agent_notify_board_t *board)
             lv_obj_set_scrollbar_mode(band, LV_SCROLLBAR_MODE_OFF);
             lv_obj_clear_flag(band, LV_OBJ_FLAG_SCROLLABLE);
 
-            lv_obj_t *project_label = label(s_board, 16, y + 2, session->project, COLOR_TEAL, &app_font_16_cjk);
-            lv_obj_set_width(project_label, 208);
-            lv_label_set_long_mode(project_label, LV_LABEL_LONG_DOT);
+            char group[AGENT_NOTIFY_SOURCE_NAME_MAX + AGENT_NOTIFY_PROJECT_MAX + 2];
+            snprintf(group, sizeof(group), "%s/%s", agent, session->project);
+            lv_obj_t *group_label = label(s_board, 16, y + 3, group, COLOR_TEAL, &app_font_14_cjk);
+            lv_obj_set_width(group_label, 208);
+            lv_label_set_long_mode(group_label, LV_LABEL_LONG_DOT);
+            snprintf(source, sizeof(source), "%s", agent);
             snprintf(project, sizeof(project), "%s", session->project);
             y += 24;
         }
