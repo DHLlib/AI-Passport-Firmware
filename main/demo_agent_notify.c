@@ -3,6 +3,7 @@
 
 #include "agent_notify.h"
 #include "agent_sfx.h"
+#include "bsp_battery.h"
 #include "bsp_display.h"
 
 #include "esp_log.h"
@@ -32,6 +33,7 @@ LV_FONT_DECLARE(app_font_20_cjk);
 static lv_obj_t *s_scr;
 static lv_obj_t *s_board;
 static lv_obj_t *s_counts;
+static lv_obj_t *s_battery;
 static lv_obj_t *s_toast;
 static lv_obj_t *s_toast_text;
 static lv_obj_t *s_empty;
@@ -41,6 +43,8 @@ static uint32_t s_toast_until;
 static agent_notify_board_t s_board_snapshot;
 static agent_notify_board_t s_prev_board;
 static bool s_prev_valid;
+static int s_battery_soc = -2;
+static uint32_t s_battery_read_at;
 
 typedef struct {
     lv_obj_t *band;
@@ -153,9 +157,14 @@ static void build_screen(void)
     label(s_scr, 16, 12, "AGENT", COLOR_TEAL, &app_font_20_cjk);
 
     s_counts = label(s_scr, 0, 16, "0 运行", COLOR_MUTED, &app_font_14_cjk);
-    lv_obj_set_width(s_counts, 110);
+    lv_obj_set_width(s_counts, 86);
     lv_obj_set_style_text_align(s_counts, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_align(s_counts, LV_ALIGN_TOP_RIGHT, -16, 16);
+    lv_obj_align(s_counts, LV_ALIGN_TOP_RIGHT, -60, 16);
+
+    s_battery = label(s_scr, 0, 17, "", COLOR_MUTED, &app_font_14_cjk);
+    lv_obj_set_width(s_battery, 40);
+    lv_obj_set_style_text_align(s_battery, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_align(s_battery, LV_ALIGN_TOP_RIGHT, -16, 17);
 
     s_board = lv_obj_create(s_scr);
     lv_obj_set_pos(s_board, 0, 40);
@@ -312,9 +321,34 @@ static void show_toast(const agent_notify_event_t *event)
     set_visible(s_toast, true);
 }
 
+static void update_battery(void)
+{
+    uint32_t now = lv_tick_get();
+    if (s_battery_read_at != 0 && (int32_t)(now - s_battery_read_at) < 10000) return;
+    s_battery_read_at = now;
+
+    int soc = bsp_battery_soc();
+    s_battery_soc = soc;
+    char text[8];
+    if (soc < 0) {
+        snprintf(text, sizeof(text), "--%%");
+    } else {
+        if (soc > 100) soc = 100;
+        snprintf(text, sizeof(text), "%d%%", soc);
+    }
+    set_text(s_battery, text);
+
+    uint32_t color = COLOR_GREY;
+    if (s_battery_soc >= 50) color = COLOR_GREEN;
+    else if (s_battery_soc >= 20) color = COLOR_ORANGE;
+    else if (s_battery_soc >= 0) color = COLOR_RED;
+    if (s_battery) lv_obj_set_style_text_color(s_battery, lv_color_hex(color), 0);
+}
+
 static void update_timer(lv_timer_t *timer)
 {
     (void)timer;
+    update_battery();
     refresh_board();
 
     agent_notify_event_t event;
@@ -347,6 +381,7 @@ void demo_agent_notify_exit(void)
     }
     s_board = NULL;
     s_counts = NULL;
+    s_battery = NULL;
     s_toast = NULL;
     s_toast_text = NULL;
     s_empty = NULL;
