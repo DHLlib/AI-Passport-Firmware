@@ -342,7 +342,7 @@ static esp_err_t http_health(httpd_req_t *req)
     if (!root) return ESP_ERR_NO_MEM;
     cJSON_AddBoolToObject(root, "ok", true);
     cJSON_AddStringToObject(root, "device", "AI Passport");
-    cJSON_AddStringToObject(root, "firmware", "0.4.1");
+    cJSON_AddStringToObject(root, "firmware", "0.4.2");
     cJSON_AddBoolToObject(root, "wifi", s_wifi_connected);
     cJSON_AddStringToObject(root, "ip", s_ip);
     return http_reply_json(req, "200 OK", root);
