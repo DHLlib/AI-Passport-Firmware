@@ -10,6 +10,7 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "esp_wifi_default.h"
@@ -342,9 +343,12 @@ static esp_err_t http_health(httpd_req_t *req)
     if (!root) return ESP_ERR_NO_MEM;
     cJSON_AddBoolToObject(root, "ok", true);
     cJSON_AddStringToObject(root, "device", "AI Passport");
-    cJSON_AddStringToObject(root, "firmware", "0.4.2");
+    cJSON_AddStringToObject(root, "firmware", "0.4.3");
     cJSON_AddBoolToObject(root, "wifi", s_wifi_connected);
     cJSON_AddStringToObject(root, "ip", s_ip);
+    cJSON_AddNumberToObject(root, "uptime_ms", (double)(esp_timer_get_time() / 1000));
+    cJSON_AddNumberToObject(root, "reset_reason", (int)esp_reset_reason());
+    cJSON_AddNumberToObject(root, "free_heap", (double)esp_get_free_heap_size());
     return http_reply_json(req, "200 OK", root);
 }
 

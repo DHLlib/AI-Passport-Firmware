@@ -33,6 +33,7 @@ static lv_obj_t *s_scr;
 static lv_obj_t *s_board;
 static lv_obj_t *s_counts;
 static lv_obj_t *s_toast;
+static lv_obj_t *s_toast_text;
 static lv_obj_t *s_empty;
 static lv_timer_t *s_timer;
 static uint32_t s_board_rev = UINT32_MAX;
@@ -171,6 +172,21 @@ static void build_screen(void)
     label(s_scr, 92, 286, "上下滚动", COLOR_MUTED, &app_font_14_cjk);
     label(s_scr, 170, 286, "长按菜单", COLOR_MUTED, &app_font_14_cjk);
 
+    s_toast = lv_obj_create(s_scr);
+    lv_obj_set_pos(s_toast, 12, 246);
+    lv_obj_set_size(s_toast, 216, 36);
+    lv_obj_set_style_bg_color(s_toast, lv_color_hex(COLOR_PANEL), 0);
+    lv_obj_set_style_bg_opa(s_toast, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_toast, 1, 0);
+    lv_obj_set_style_border_color(s_toast, lv_color_hex(COLOR_TEAL), 0);
+    lv_obj_set_style_radius(s_toast, 10, 0);
+    lv_obj_set_style_pad_all(s_toast, 0, 0);
+    lv_obj_clear_flag(s_toast, LV_OBJ_FLAG_SCROLLABLE);
+    s_toast_text = label(s_toast, 10, 9, "", COLOR_INK, &app_font_14_cjk);
+    lv_obj_set_width(s_toast_text, 196);
+    lv_label_set_long_mode(s_toast_text, LV_LABEL_LONG_DOT);
+    set_visible(s_toast, false);
+
     lv_screen_load(s_scr);
 }
 
@@ -290,26 +306,10 @@ static void refresh_board(void)
 static void show_toast(const agent_notify_event_t *event)
 {
     agent_sfx_play(AGENT_SFX_NOTIFY);
-    if (s_toast) {
-        lv_obj_delete(s_toast);
-        s_toast = NULL;
-    }
-
-    s_toast = lv_obj_create(s_scr);
-    lv_obj_set_pos(s_toast, 12, 246);
-    lv_obj_set_size(s_toast, 216, 36);
-    lv_obj_set_style_bg_color(s_toast, lv_color_hex(COLOR_PANEL), 0);
-    lv_obj_set_style_bg_opa(s_toast, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(s_toast, 1, 0);
-    lv_obj_set_style_border_color(s_toast, lv_color_hex(COLOR_TEAL), 0);
-    lv_obj_set_style_radius(s_toast, 10, 0);
-    lv_obj_set_style_pad_all(s_toast, 0, 0);
-    lv_obj_clear_flag(s_toast, LV_OBJ_FLAG_SCROLLABLE);
-
-    lv_obj_t *text = label(s_toast, 10, 9, event->title, COLOR_INK, &app_font_14_cjk);
-    lv_obj_set_width(text, 196);
-    lv_label_set_long_mode(text, LV_LABEL_LONG_DOT);
+    if (!s_toast || !s_toast_text) return;
+    set_text(s_toast_text, event->title);
     s_toast_until = lv_tick_get() + 2500;
+    set_visible(s_toast, true);
 }
 
 static void update_timer(lv_timer_t *timer)
@@ -323,8 +323,7 @@ static void update_timer(lv_timer_t *timer)
     }
 
     if (s_toast && (int32_t)(lv_tick_get() - s_toast_until) >= 0) {
-        lv_obj_delete(s_toast);
-        s_toast = NULL;
+        set_visible(s_toast, false);
     }
 }
 
@@ -349,6 +348,7 @@ void demo_agent_notify_exit(void)
     s_board = NULL;
     s_counts = NULL;
     s_toast = NULL;
+    s_toast_text = NULL;
     s_empty = NULL;
     for (int i = 0; i < AGENT_NOTIFY_SESSION_MAX; ++i) {
         s_rows[i].band = NULL;
@@ -392,8 +392,7 @@ void demo_agent_notify_key(bsp_btn_t btn, bsp_btn_ev_t ev)
     if (!bsp_lvgl_lock(250)) return;
 
     if (s_toast && btn == BSP_BTN_OK) {
-        lv_obj_delete(s_toast);
-        s_toast = NULL;
+        set_visible(s_toast, false);
     } else if (s_board && btn == BSP_BTN_UP && ev == BSP_BTN_CLICK) {
         lv_obj_scroll_by_bounded(s_board, 0, 44, LV_ANIM_OFF);
     } else if (s_board && btn == BSP_BTN_DOWN && ev == BSP_BTN_CLICK) {
