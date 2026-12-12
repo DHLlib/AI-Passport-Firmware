@@ -43,7 +43,6 @@ typedef struct {
     int running;
     int done;
     int error;
-    int idle;
 } agent_notify_source_stats_t;
 
 typedef struct {

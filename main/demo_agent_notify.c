@@ -74,7 +74,6 @@ typedef struct {
     lv_obj_t *name;
     lv_obj_t *active;
     lv_obj_t *counts1;
-    lv_obj_t *counts2;
     agent_notify_source_stats_t stats;
 } agent_row_t;
 
@@ -221,21 +220,19 @@ static void agent_ring_draw(lv_event_t *event)
     int total = row->stats.total;
     if (total <= 0) return;
 
-    const int values[4] = {
+    const int values[3] = {
         row->stats.running,
         row->stats.done,
         row->stats.error,
-        row->stats.idle,
     };
-    const uint32_t colors[4] = {
+    const uint32_t colors[3] = {
         COLOR_ORANGE,
         COLOR_GREEN,
         COLOR_RED,
-        COLOR_GREY,
     };
 
     float start = 0;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 3; ++i) {
         if (values[i] <= 0) continue;
         float span = 360.0f * (float)values[i] / (float)total;
         float gap = span > 8.0f ? 2.0f : 0.0f;
@@ -285,14 +282,11 @@ static void build_agents_page(void)
 
         row->counts1 = label(s_agents, 64, y + 21, "", COLOR_MUTED, &app_font_14_cjk);
         lv_obj_set_width(row->counts1, 170);
-        row->counts2 = label(s_agents, 64, y + 38, "", COLOR_MUTED, &app_font_14_cjk);
-        lv_obj_set_width(row->counts2, 170);
 
         set_visible(row->ring, false);
         set_visible(row->name, false);
         set_visible(row->active, false);
         set_visible(row->counts1, false);
-        set_visible(row->counts2, false);
     }
 
     s_agents_empty = label(s_agents, 0, 0, "暂无 Agent", COLOR_MUTED, &app_font_14_cjk);
@@ -492,7 +486,6 @@ static void refresh_agents(void)
             set_visible(row->name, false);
             set_visible(row->active, false);
             set_visible(row->counts1, false);
-            set_visible(row->counts2, false);
             continue;
         }
 
@@ -507,18 +500,15 @@ static void refresh_agents(void)
         lv_obj_set_style_text_color(row->active,
                                     lv_color_hex(row->stats.active ? COLOR_GREEN : COLOR_GREY), 0);
 
-        char line1[48];
-        char line2[48];
-        snprintf(line1, sizeof(line1), "运行 %d · 完成 %d", row->stats.running, row->stats.done);
-        snprintf(line2, sizeof(line2), "失败 %d · 空闲 %d", row->stats.error, row->stats.idle);
+        char line1[64];
+        snprintf(line1, sizeof(line1), "运行 %d · 完成 %d · 失败 %d",
+                 row->stats.running, row->stats.done, row->stats.error);
         set_text(row->counts1, line1);
-        set_text(row->counts2, line2);
 
         set_visible(row->ring, true);
         set_visible(row->name, true);
         set_visible(row->active, true);
         set_visible(row->counts1, true);
-        set_visible(row->counts2, true);
         lv_obj_invalidate(row->ring);
     }
 
@@ -640,7 +630,6 @@ void demo_agent_notify_exit(void)
         s_agent_rows[i].name = NULL;
         s_agent_rows[i].active = NULL;
         s_agent_rows[i].counts1 = NULL;
-        s_agent_rows[i].counts2 = NULL;
     }
     for (int i = 0; i < AGENT_NOTIFY_SESSION_MAX; ++i) {
         s_rows[i].band = NULL;

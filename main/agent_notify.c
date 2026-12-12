@@ -968,12 +968,11 @@ void agent_notify_get_board(agent_notify_board_t *out)
         copy_text(stats->name, sizeof(stats->name), source->name);
         stats->active = now - source->last_seen_us <= AGENT_SOURCE_TTL_US;
         for (int j = 0; j < source->count; ++j) {
-            ++stats->total;
             switch (source->sessions[j].state) {
-            case AGENT_SESSION_RUNNING: ++stats->running; break;
-            case AGENT_SESSION_DONE: ++stats->done; break;
-            case AGENT_SESSION_ERROR: ++stats->error; break;
-            default: ++stats->idle; break;
+            case AGENT_SESSION_RUNNING: ++stats->running; ++stats->total; break;
+            case AGENT_SESSION_DONE: ++stats->done; ++stats->total; break;
+            case AGENT_SESSION_ERROR: ++stats->error; ++stats->total; break;
+            default: break;
             }
         }
     }
