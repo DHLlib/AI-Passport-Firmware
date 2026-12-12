@@ -8,6 +8,7 @@
 
 #include "esp_log.h"
 #include "lvgl.h"
+#include "src/draw/lv_draw_arc.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -35,12 +36,17 @@ static lv_obj_t *s_scr;
 static lv_obj_t *s_board;
 static lv_obj_t *s_counts;
 static lv_obj_t *s_battery;
+static lv_obj_t *s_agents;
+static lv_obj_t *s_agents_empty;
+static lv_obj_t *s_footer_ok;
+static lv_obj_t *s_footer_scroll;
 static lv_obj_t *s_toast;
 static lv_obj_t *s_toast_text;
 static lv_obj_t *s_empty;
 static lv_timer_t *s_timer;
 static uint32_t s_board_rev = UINT32_MAX;
 static uint32_t s_toast_until;
+static uint32_t s_agents_read_at;
 static agent_notify_board_t s_board_snapshot;
 static agent_notify_board_t s_prev_board;
 static bool s_prev_valid;
@@ -57,7 +63,29 @@ typedef struct {
     lv_obj_t *status;
 } board_row_t;
 
+typedef enum {
+    PAGE_SESSIONS = 0,
+    PAGE_AGENTS,
+} page_t;
+
+typedef struct {
+    lv_obj_t *ring;
+    lv_obj_t *total;
+    lv_obj_t *name;
+    lv_obj_t *active;
+    lv_obj_t *counts1;
+    lv_obj_t *counts2;
+    agent_notify_source_stats_t stats;
+} agent_row_t;
+
 static board_row_t s_rows[AGENT_NOTIFY_SESSION_MAX];
+static agent_row_t s_agent_rows[AGENT_NOTIFY_SOURCE_MAX];
+static page_t s_page = PAGE_SESSIONS;
+
+static void refresh_board(void);
+static void refresh_agents(void);
+static void apply_page_visibility(page_t page);
+static void set_page(page_t page);
 
 static lv_obj_t *label(lv_obj_t *parent, int x, int y, const char *text, uint32_t color, const lv_font_t *font)
 {
@@ -166,6 +194,113 @@ static void build_rows(void)
     set_visible(s_empty, false);
 }
 
+static void agent_ring_draw(lv_event_t *event)
+{
+    lv_obj_t *obj = lv_event_get_target(event);
+    agent_row_t *row = lv_event_get_user_data(event);
+    lv_layer_t *layer = lv_event_get_layer(event);
+    if (!obj || !row || !layer) return;
+
+    lv_area_t coords;
+    lv_obj_get_coords(obj, &coords);
+    lv_point_t center = { coords.x1 + 22, coords.y1 + 22 };
+    const int radius = 18;
+    const int width = 5;
+
+    lv_draw_arc_dsc_t dsc;
+    lv_draw_arc_dsc_init(&dsc);
+    dsc.center = center;
+    dsc.radius = radius;
+    dsc.width = width;
+    dsc.start_angle = 0;
+    dsc.end_angle = 360;
+    dsc.color = lv_color_hex(COLOR_PANEL);
+    dsc.opa = LV_OPA_COVER;
+    lv_draw_arc(layer, &dsc);
+
+    int total = row->stats.total;
+    if (total <= 0) return;
+
+    const int values[4] = {
+        row->stats.running,
+        row->stats.done,
+        row->stats.error,
+        row->stats.idle,
+    };
+    const uint32_t colors[4] = {
+        COLOR_ORANGE,
+        COLOR_GREEN,
+        COLOR_RED,
+        COLOR_GREY,
+    };
+
+    float start = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (values[i] <= 0) continue;
+        float span = 360.0f * (float)values[i] / (float)total;
+        float gap = span > 8.0f ? 2.0f : 0.0f;
+        dsc.start_angle = start + gap;
+        dsc.end_angle = start + span - gap;
+        dsc.color = lv_color_hex(colors[i]);
+        dsc.rounded = 1;
+        lv_draw_arc(layer, &dsc);
+        start += span;
+    }
+}
+
+static void build_agents_page(void)
+{
+    s_agents = lv_obj_create(s_scr);
+    lv_obj_set_pos(s_agents, 0, 40);
+    lv_obj_set_size(s_agents, BOARD_WIDTH, BOARD_HEIGHT);
+    lv_obj_set_style_bg_opa(s_agents, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_agents, 0, 0);
+    lv_obj_set_style_pad_all(s_agents, 0, 0);
+    lv_obj_set_scrollbar_mode(s_agents, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_clear_flag(s_agents, LV_OBJ_FLAG_SCROLLABLE);
+
+    for (int i = 0; i < AGENT_NOTIFY_SOURCE_MAX; ++i) {
+        agent_row_t *row = &s_agent_rows[i];
+        int y = i * 54;
+
+        row->ring = lv_obj_create(s_agents);
+        lv_obj_set_pos(row->ring, 12, y);
+        lv_obj_set_size(row->ring, 44, 44);
+        lv_obj_set_style_bg_opa(row->ring, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(row->ring, 0, 0);
+        lv_obj_set_style_pad_all(row->ring, 0, 0);
+        lv_obj_clear_flag(row->ring, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_event_cb(row->ring, agent_ring_draw, LV_EVENT_DRAW_MAIN, row);
+
+        row->total = label(row->ring, 0, 0, "0", COLOR_INK, &app_font_14_cjk);
+        lv_obj_center(row->total);
+
+        row->name = label(s_agents, 64, y + 1, "", COLOR_INK, &app_font_14_cjk);
+        lv_obj_set_width(row->name, 126);
+        lv_label_set_long_mode(row->name, LV_LABEL_LONG_DOT);
+
+        row->active = label(s_agents, 194, y + 1, "", COLOR_MUTED, &app_font_14_cjk);
+        lv_obj_set_width(row->active, 42);
+        lv_obj_set_style_text_align(row->active, LV_TEXT_ALIGN_RIGHT, 0);
+
+        row->counts1 = label(s_agents, 64, y + 21, "", COLOR_MUTED, &app_font_14_cjk);
+        lv_obj_set_width(row->counts1, 170);
+        row->counts2 = label(s_agents, 64, y + 38, "", COLOR_MUTED, &app_font_14_cjk);
+        lv_obj_set_width(row->counts2, 170);
+
+        set_visible(row->ring, false);
+        set_visible(row->name, false);
+        set_visible(row->active, false);
+        set_visible(row->counts1, false);
+        set_visible(row->counts2, false);
+    }
+
+    s_agents_empty = label(s_agents, 0, 0, "暂无 Agent", COLOR_MUTED, &app_font_14_cjk);
+    lv_obj_center(s_agents_empty);
+    set_visible(s_agents_empty, false);
+    set_visible(s_agents, false);
+}
+
 static void build_screen(void)
 {
     s_scr = lv_obj_create(NULL);
@@ -195,9 +330,10 @@ static void build_screen(void)
     lv_obj_set_scroll_dir(s_board, LV_DIR_VER);
 
     build_rows();
+    build_agents_page();
 
-    label(s_scr, 12, 286, "OK 刷新", COLOR_MUTED, &app_font_14_cjk);
-    label(s_scr, 92, 286, "上下滚动", COLOR_MUTED, &app_font_14_cjk);
+    s_footer_ok = label(s_scr, 12, 286, "OK 切换", COLOR_MUTED, &app_font_14_cjk);
+    s_footer_scroll = label(s_scr, 92, 286, "上下滚动", COLOR_MUTED, &app_font_14_cjk);
     label(s_scr, 170, 286, "长按菜单", COLOR_MUTED, &app_font_14_cjk);
 
     s_toast = lv_obj_create(s_scr);
@@ -328,12 +464,87 @@ static void refresh_board(void)
     agent_notify_get_board(&s_board_snapshot);
     if (s_board_snapshot.revision == s_board_rev) return;
     s_board_rev = s_board_snapshot.revision;
+    if (s_page == PAGE_AGENTS) apply_page_visibility(PAGE_SESSIONS);
     wake_screen();
     rebuild_board(&s_board_snapshot);
 }
 
+static void apply_page_visibility(page_t page)
+{
+    s_page = page;
+    set_visible(s_board, page == PAGE_SESSIONS);
+    set_visible(s_agents, page == PAGE_AGENTS);
+    set_visible(s_footer_scroll, page == PAGE_SESSIONS);
+    set_text(s_footer_ok, page == PAGE_SESSIONS ? "OK 切换" : "OK 返回");
+}
+
+static void refresh_agents(void)
+{
+    agent_notify_get_board(&s_board_snapshot);
+    int count = s_board_snapshot.source_count;
+    if (count > AGENT_NOTIFY_SOURCE_MAX) count = AGENT_NOTIFY_SOURCE_MAX;
+    int active = 0;
+
+    for (int i = 0; i < AGENT_NOTIFY_SOURCE_MAX; ++i) {
+        agent_row_t *row = &s_agent_rows[i];
+        if (i >= count) {
+            set_visible(row->ring, false);
+            set_visible(row->name, false);
+            set_visible(row->active, false);
+            set_visible(row->counts1, false);
+            set_visible(row->counts2, false);
+            continue;
+        }
+
+        row->stats = s_board_snapshot.sources[i];
+        if (row->stats.active) ++active;
+
+        char total[8];
+        snprintf(total, sizeof(total), "%d", row->stats.total);
+        set_text(row->total, total);
+        set_text(row->name, row->stats.name);
+        set_text(row->active, row->stats.active ? "在线" : "离线");
+        lv_obj_set_style_text_color(row->active,
+                                    lv_color_hex(row->stats.active ? COLOR_GREEN : COLOR_GREY), 0);
+
+        char line1[48];
+        char line2[48];
+        snprintf(line1, sizeof(line1), "运行 %d · 完成 %d", row->stats.running, row->stats.done);
+        snprintf(line2, sizeof(line2), "失败 %d · 空闲 %d", row->stats.error, row->stats.idle);
+        set_text(row->counts1, line1);
+        set_text(row->counts2, line2);
+
+        set_visible(row->ring, true);
+        set_visible(row->name, true);
+        set_visible(row->active, true);
+        set_visible(row->counts1, true);
+        set_visible(row->counts2, true);
+        lv_obj_invalidate(row->ring);
+    }
+
+    set_visible(s_agents_empty, count == 0);
+    char header[24];
+    snprintf(header, sizeof(header), "%d 活跃", active);
+    set_text(s_counts, header);
+    lv_obj_set_style_text_color(s_counts, lv_color_hex(active > 0 ? COLOR_GREEN : COLOR_MUTED), 0);
+}
+
+static void set_page(page_t page)
+{
+    if (page == s_page) return;
+    apply_page_visibility(page);
+    if (page == PAGE_AGENTS) {
+        s_agents_read_at = 0;
+        refresh_agents();
+    } else {
+        s_board_rev = UINT32_MAX;
+        refresh_board();
+    }
+}
+
 static void show_toast(const agent_notify_event_t *event)
 {
+    if (s_page == PAGE_AGENTS) set_page(PAGE_SESSIONS);
     wake_screen();
     agent_sfx_play(AGENT_SFX_NOTIFY);
     if (!s_toast || !s_toast_text) return;
@@ -384,11 +595,18 @@ static void update_timer(lv_timer_t *timer)
     if (s_screen_on && (int32_t)(lv_tick_get() - s_last_activity) >= SCREEN_OFF_MS) {
         sleep_screen();
     }
+
+    if (s_screen_on && s_page == PAGE_AGENTS &&
+        (s_agents_read_at == 0 || (int32_t)(lv_tick_get() - s_agents_read_at) >= 1000)) {
+        s_agents_read_at = lv_tick_get();
+        refresh_agents();
+    }
 }
 
 void demo_agent_notify_enter(void)
 {
     build_screen();
+    apply_page_visibility(PAGE_SESSIONS);
     s_board_rev = UINT32_MAX;
     s_screen_on = false;
     wake_screen();
@@ -409,9 +627,21 @@ void demo_agent_notify_exit(void)
     s_board = NULL;
     s_counts = NULL;
     s_battery = NULL;
+    s_agents = NULL;
+    s_agents_empty = NULL;
+    s_footer_ok = NULL;
+    s_footer_scroll = NULL;
     s_toast = NULL;
     s_toast_text = NULL;
     s_empty = NULL;
+    for (int i = 0; i < AGENT_NOTIFY_SOURCE_MAX; ++i) {
+        s_agent_rows[i].ring = NULL;
+        s_agent_rows[i].total = NULL;
+        s_agent_rows[i].name = NULL;
+        s_agent_rows[i].active = NULL;
+        s_agent_rows[i].counts1 = NULL;
+        s_agent_rows[i].counts2 = NULL;
+    }
     for (int i = 0; i < AGENT_NOTIFY_SESSION_MAX; ++i) {
         s_rows[i].band = NULL;
         s_rows[i].group = NULL;
@@ -459,14 +689,14 @@ void demo_agent_notify_key(bsp_btn_t btn, bsp_btn_ev_t ev)
     }
     if (!bsp_lvgl_lock(250)) return;
 
-    if (s_toast && btn == BSP_BTN_OK) {
+    if (s_toast && !lv_obj_has_flag(s_toast, LV_OBJ_FLAG_HIDDEN) && btn == BSP_BTN_OK) {
         set_visible(s_toast, false);
-    } else if (s_board && btn == BSP_BTN_UP && ev == BSP_BTN_CLICK) {
+    } else if (btn == BSP_BTN_OK && ev == BSP_BTN_CLICK) {
+        set_page(s_page == PAGE_SESSIONS ? PAGE_AGENTS : PAGE_SESSIONS);
+    } else if (s_page == PAGE_SESSIONS && s_board && btn == BSP_BTN_UP && ev == BSP_BTN_CLICK) {
         lv_obj_scroll_by_bounded(s_board, 0, 44, LV_ANIM_OFF);
-    } else if (s_board && btn == BSP_BTN_DOWN && ev == BSP_BTN_CLICK) {
+    } else if (s_page == PAGE_SESSIONS && s_board && btn == BSP_BTN_DOWN && ev == BSP_BTN_CLICK) {
         lv_obj_scroll_by_bounded(s_board, 0, -44, LV_ANIM_OFF);
-    } else if (s_board && btn == BSP_BTN_OK && ev == BSP_BTN_CLICK) {
-        refresh_board();
     }
 
     bsp_lvgl_unlock();

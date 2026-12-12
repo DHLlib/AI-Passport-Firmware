@@ -9,6 +9,7 @@
 #define AGENT_NOTIFY_TITLE_MAX 64
 #define AGENT_NOTIFY_SUMMARY_MAX 384
 #define AGENT_NOTIFY_SESSION_MAX 12
+#define AGENT_NOTIFY_SOURCE_MAX 4
 #define AGENT_NOTIFY_SESSION_ID_MAX 40
 #define AGENT_NOTIFY_PROJECT_MAX 48
 #define AGENT_NOTIFY_SESSION_LABEL_MAX 48
@@ -36,12 +37,24 @@ typedef struct {
 } agent_notify_session_t;
 
 typedef struct {
+    char name[AGENT_NOTIFY_SOURCE_NAME_MAX];
+    bool active;
+    int total;
+    int running;
+    int done;
+    int error;
+    int idle;
+} agent_notify_source_stats_t;
+
+typedef struct {
     uint32_t revision;
     int count;
     int running;
     int done;
     int error;
     int idle;
+    int source_count;
+    agent_notify_source_stats_t sources[AGENT_NOTIFY_SOURCE_MAX];
     agent_notify_session_t sessions[AGENT_NOTIFY_SESSION_MAX];
 } agent_notify_board_t;
 

@@ -31,7 +31,7 @@ static const char *TAG = "agent_notify";
 #define AGENT_QUEUE_DEPTH 8
 #define AGENT_SERIAL_LINE 640
 
-#define AGENT_SOURCE_MAX 4
+#define AGENT_SOURCE_MAX AGENT_NOTIFY_SOURCE_MAX
 #define AGENT_SOURCE_SESSIONS 8
 #define AGENT_SOURCE_NAME_MAX 24
 #define AGENT_SOURCE_TTL_US (20LL * 1000 * 1000)
@@ -957,5 +957,25 @@ void agent_notify_get_board(agent_notify_board_t *out)
     prune_sources_locked();
     rebuild_board_locked();
     *out = s_board;
+
+    out->source_count = 0;
+    int64_t now = esp_timer_get_time();
+    for (int i = 0; i < AGENT_SOURCE_MAX; ++i) {
+        const agent_source_t *source = &s_sources[i];
+        if (source->name[0] == '\0' || source->last_seen_us == 0) continue;
+        agent_notify_source_stats_t *stats = &out->sources[out->source_count++];
+        memset(stats, 0, sizeof(*stats));
+        copy_text(stats->name, sizeof(stats->name), source->name);
+        stats->active = now - source->last_seen_us <= AGENT_SOURCE_TTL_US;
+        for (int j = 0; j < source->count; ++j) {
+            ++stats->total;
+            switch (source->sessions[j].state) {
+            case AGENT_SESSION_RUNNING: ++stats->running; break;
+            case AGENT_SESSION_DONE: ++stats->done; break;
+            case AGENT_SESSION_ERROR: ++stats->error; break;
+            default: ++stats->idle; break;
+            }
+        }
+    }
     xSemaphoreGive(s_board_lock);
 }
