@@ -29,6 +29,7 @@ LV_FONT_DECLARE(app_font_20_cjk);
 #define COLOR_GREY 0x6F939A
 #define BOARD_WIDTH 240
 #define BOARD_HEIGHT 232
+#define SCREEN_OFF_MS 30000
 
 static lv_obj_t *s_scr;
 static lv_obj_t *s_board;
@@ -45,6 +46,8 @@ static agent_notify_board_t s_prev_board;
 static bool s_prev_valid;
 static int s_battery_soc = -2;
 static uint32_t s_battery_read_at;
+static volatile bool s_screen_on = true;
+static volatile uint32_t s_last_activity;
 
 typedef struct {
     lv_obj_t *band;
@@ -97,6 +100,22 @@ static void set_text(lv_obj_t *obj, const char *text)
     if (!current || strcmp(current, text) != 0) {
         lv_label_set_text(obj, text);
     }
+}
+
+static void wake_screen(void)
+{
+    s_last_activity = lv_tick_get();
+    if (s_screen_on) return;
+    s_screen_on = true;
+    s_battery_read_at = 0;
+    bsp_display_backlight(100);
+}
+
+static void sleep_screen(void)
+{
+    if (!s_screen_on) return;
+    s_screen_on = false;
+    bsp_display_backlight(0);
 }
 
 static lv_obj_t *make_band(void)
@@ -309,11 +328,13 @@ static void refresh_board(void)
     agent_notify_get_board(&s_board_snapshot);
     if (s_board_snapshot.revision == s_board_rev) return;
     s_board_rev = s_board_snapshot.revision;
+    wake_screen();
     rebuild_board(&s_board_snapshot);
 }
 
 static void show_toast(const agent_notify_event_t *event)
 {
+    wake_screen();
     agent_sfx_play(AGENT_SFX_NOTIFY);
     if (!s_toast || !s_toast_text) return;
     set_text(s_toast_text, event->title);
@@ -348,7 +369,7 @@ static void update_battery(void)
 static void update_timer(lv_timer_t *timer)
 {
     (void)timer;
-    update_battery();
+    if (s_screen_on) update_battery();
     refresh_board();
 
     agent_notify_event_t event;
@@ -359,12 +380,18 @@ static void update_timer(lv_timer_t *timer)
     if (s_toast && (int32_t)(lv_tick_get() - s_toast_until) >= 0) {
         set_visible(s_toast, false);
     }
+
+    if (s_screen_on && (int32_t)(lv_tick_get() - s_last_activity) >= SCREEN_OFF_MS) {
+        sleep_screen();
+    }
 }
 
 void demo_agent_notify_enter(void)
 {
     build_screen();
     s_board_rev = UINT32_MAX;
+    s_screen_on = false;
+    wake_screen();
     s_timer = lv_timer_create(update_timer, 250, NULL);
     refresh_board();
 }
@@ -393,6 +420,8 @@ void demo_agent_notify_exit(void)
         s_rows[i].status = NULL;
     }
     s_prev_valid = false;
+    s_screen_on = true;
+    bsp_display_backlight(100);
 }
 
 esp_err_t demo_agent_notify_start(void)
@@ -424,6 +453,10 @@ esp_err_t demo_agent_notify_stop(void)
 void demo_agent_notify_key(bsp_btn_t btn, bsp_btn_ev_t ev)
 {
     if (ev != BSP_BTN_CLICK && ev != BSP_BTN_LONG) return;
+    if (!s_screen_on) {
+        wake_screen();
+        return;
+    }
     if (!bsp_lvgl_lock(250)) return;
 
     if (s_toast && btn == BSP_BTN_OK) {
