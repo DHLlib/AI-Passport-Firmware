@@ -39,6 +39,7 @@ typedef struct {
 typedef struct {
     char name[AGENT_NOTIFY_SOURCE_NAME_MAX];
     bool active;
+    uint32_t age_ms;
     int total;
     int running;
     int done;

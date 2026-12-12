@@ -967,6 +967,9 @@ void agent_notify_get_board(agent_notify_board_t *out)
         memset(stats, 0, sizeof(*stats));
         copy_text(stats->name, sizeof(stats->name), source->name);
         stats->active = now - source->last_seen_us <= AGENT_SOURCE_TTL_US;
+        stats->age_ms = now > source->last_seen_us
+            ? (uint32_t)((now - source->last_seen_us) / 1000)
+            : 0;
         for (int j = 0; j < source->count; ++j) {
             switch (source->sessions[j].state) {
             case AGENT_SESSION_RUNNING: ++stats->running; ++stats->total; break;

@@ -273,11 +273,11 @@ static void build_agents_page(void)
         lv_obj_center(row->total);
 
         row->name = label(s_agents, 64, y + 1, "", COLOR_INK, &app_font_14_cjk);
-        lv_obj_set_width(row->name, 126);
+        lv_obj_set_width(row->name, 112);
         lv_label_set_long_mode(row->name, LV_LABEL_LONG_DOT);
 
-        row->active = label(s_agents, 194, y + 1, "", COLOR_MUTED, &app_font_14_cjk);
-        lv_obj_set_width(row->active, 42);
+        row->active = label(s_agents, 178, y + 1, "", COLOR_MUTED, &app_font_14_cjk);
+        lv_obj_set_width(row->active, 62);
         lv_obj_set_style_text_align(row->active, LV_TEXT_ALIGN_RIGHT, 0);
 
         row->counts1 = label(s_agents, 64, y + 21, "", COLOR_MUTED, &app_font_14_cjk);
@@ -496,9 +496,16 @@ static void refresh_agents(void)
         snprintf(total, sizeof(total), "%d", row->stats.total);
         set_text(row->total, total);
         set_text(row->name, row->stats.name);
-        set_text(row->active, row->stats.active ? "在线" : "离线");
+
+        char age[24];
+        if (row->stats.age_ms < 1000) {
+            snprintf(age, sizeof(age), "刚刚");
+        } else {
+            snprintf(age, sizeof(age), "%u 秒前", (unsigned)(row->stats.age_ms / 1000));
+        }
+        set_text(row->active, age);
         lv_obj_set_style_text_color(row->active,
-                                    lv_color_hex(row->stats.active ? COLOR_GREEN : COLOR_GREY), 0);
+                                    lv_color_hex(row->stats.age_ms <= 5000 ? COLOR_GREEN : COLOR_MUTED), 0);
 
         char line1[64];
         snprintf(line1, sizeof(line1), "运行 %d · 完成 %d · 失败 %d",
@@ -514,7 +521,7 @@ static void refresh_agents(void)
 
     set_visible(s_agents_empty, count == 0);
     char header[24];
-    snprintf(header, sizeof(header), "%d 活跃", active);
+    snprintf(header, sizeof(header), "%d 已连接", active);
     set_text(s_counts, header);
     lv_obj_set_style_text_color(s_counts, lv_color_hex(active > 0 ? COLOR_GREEN : COLOR_MUTED), 0);
 }
