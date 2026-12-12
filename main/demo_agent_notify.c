@@ -316,7 +316,6 @@ void demo_agent_notify_key(bsp_btn_t btn, bsp_btn_ev_t ev)
     } else if (s_board && btn == BSP_BTN_DOWN && ev == BSP_BTN_CLICK) {
         lv_obj_scroll_by_bounded(s_board, 0, -44, LV_ANIM_OFF);
     } else if (s_board && btn == BSP_BTN_OK && ev == BSP_BTN_CLICK) {
-        s_board_rev = UINT32_MAX;
         refresh_board();
     }
 
