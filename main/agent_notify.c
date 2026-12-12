@@ -342,7 +342,7 @@ static esp_err_t http_health(httpd_req_t *req)
     if (!root) return ESP_ERR_NO_MEM;
     cJSON_AddBoolToObject(root, "ok", true);
     cJSON_AddStringToObject(root, "device", "AI Passport");
-    cJSON_AddStringToObject(root, "firmware", "0.4.0");
+    cJSON_AddStringToObject(root, "firmware", "0.4.1");
     cJSON_AddBoolToObject(root, "wifi", s_wifi_connected);
     cJSON_AddStringToObject(root, "ip", s_ip);
     return http_reply_json(req, "200 OK", root);
@@ -396,7 +396,7 @@ static esp_err_t http_sessions(httpd_req_t *req)
 {
     if (!token_ok(req)) return http_reply_error(req, "401 Unauthorized", "invalid token");
 
-    char body[3072];
+    char body[2048];
     int received = httpd_req_recv(req, body, sizeof(body) - 1);
     if (received <= 0) return http_reply_error(req, "400 Bad Request", "empty body");
     if (received >= (int)sizeof(body) - 1) return http_reply_error(req, "413 Payload Too Large", "body too large");
@@ -480,7 +480,7 @@ static esp_err_t http_start(void)
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = AGENT_HTTP_PORT;
     config.max_uri_handlers = 5;
-    config.stack_size = 8192;
+    config.stack_size = 12288;
     config.lru_purge_enable = true;
 
     esp_err_t err = httpd_start(&s_httpd, &config);
