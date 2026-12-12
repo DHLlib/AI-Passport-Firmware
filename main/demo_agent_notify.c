@@ -1,7 +1,8 @@
-// main/demo_agent_notify.c —— Agent Link 页面：显示 Wi-Fi/电量状态，并接收通知卡片。
+// main/demo_agent_notify.c —— Agent Link 会话看板：按项目分组显示运行/完成状态。
 #include "demo.h"
 
 #include "agent_notify.h"
+#include "agent_sfx.h"
 #include "bsp_display.h"
 
 #include "esp_log.h"
@@ -12,6 +13,7 @@
 
 static const char *TAG = "demo_agent";
 
+LV_FONT_DECLARE(app_font_14_cjk);
 LV_FONT_DECLARE(app_font_16_cjk);
 LV_FONT_DECLARE(app_font_20_cjk);
 
@@ -21,34 +23,21 @@ LV_FONT_DECLARE(app_font_20_cjk);
 #define COLOR_MUTED 0x8FB3B8
 #define COLOR_TEAL 0x5EEAD4
 #define COLOR_GREEN 0x4ADE80
+#define COLOR_ORANGE 0xF59E0B
 #define COLOR_RED 0xFB7185
-#define COLOR_AMBER 0xFBBF24
+#define COLOR_GREY 0x6F939A
+#define BOARD_WIDTH 240
+#define BOARD_HEIGHT 232
 
 static lv_obj_t *s_scr;
-static lv_obj_t *s_wifi_dot;
-static lv_obj_t *s_wifi_label;
-static lv_obj_t *s_ip_label;
-static lv_obj_t *s_battery_label;
-static lv_obj_t *s_hint_label;
-static lv_obj_t *s_notify_scr;
-static lv_obj_t *s_notify_title;
-static lv_obj_t *s_notify_body;
+static lv_obj_t *s_board;
+static lv_obj_t *s_counts;
+static lv_obj_t *s_toast;
 static lv_timer_t *s_timer;
-static bool s_notify_active;
-
-static lv_obj_t *panel(lv_obj_t *parent, int x, int y, int w, int h, uint32_t color)
-{
-    lv_obj_t *obj = lv_obj_create(parent);
-    lv_obj_set_pos(obj, x, y);
-    lv_obj_set_size(obj, w, h);
-    lv_obj_set_style_bg_color(obj, lv_color_hex(color), 0);
-    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(obj, 0, 0);
-    lv_obj_set_style_radius(obj, 12, 0);
-    lv_obj_set_style_pad_all(obj, 0, 0);
-    lv_obj_set_scrollbar_mode(obj, LV_SCROLLBAR_MODE_OFF);
-    return obj;
-}
+static uint32_t s_board_rev = UINT32_MAX;
+static uint32_t s_toast_until;
+static agent_notify_board_t s_prev_board;
+static bool s_prev_valid;
 
 static lv_obj_t *label(lv_obj_t *parent, int x, int y, const char *text, uint32_t color, const lv_font_t *font)
 {
@@ -60,194 +49,211 @@ static lv_obj_t *label(lv_obj_t *parent, int x, int y, const char *text, uint32_
     return obj;
 }
 
-static lv_obj_t *separator(lv_obj_t *parent, int x, int y, int w)
+static lv_obj_t *dot(lv_obj_t *parent, int x, int y, uint32_t color)
 {
     lv_obj_t *obj = lv_obj_create(parent);
     lv_obj_set_pos(obj, x, y);
-    lv_obj_set_size(obj, w, 1);
-    lv_obj_set_style_bg_color(obj, lv_color_hex(0x1F4350), 0);
-    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(obj, 0, 0);
-    lv_obj_set_style_pad_all(obj, 0, 0);
-    lv_obj_set_scrollbar_mode(obj, LV_SCROLLBAR_MODE_OFF);
-    return obj;
-}
-
-static lv_obj_t *chip(lv_obj_t *parent, int x, int y, int w, int h, uint32_t color, const char *text)
-{
-    lv_obj_t *obj = lv_obj_create(parent);
-    lv_obj_set_pos(obj, x, y);
-    lv_obj_set_size(obj, w, h);
+    lv_obj_set_size(obj, 8, 8);
     lv_obj_set_style_bg_color(obj, lv_color_hex(color), 0);
     lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(obj, 0, 0);
-    lv_obj_set_style_radius(obj, h / 2, 0);
+    lv_obj_set_style_radius(obj, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_pad_all(obj, 0, 0);
     lv_obj_set_scrollbar_mode(obj, LV_SCROLLBAR_MODE_OFF);
-
-    lv_obj_t *text_obj = lv_label_create(obj);
-    lv_label_set_text(text_obj, text);
-    lv_obj_set_style_text_color(text_obj, lv_color_hex(0x08131A), 0);
-    lv_obj_set_style_text_font(text_obj, &app_font_16_cjk, 0);
-    lv_obj_center(text_obj);
     return obj;
 }
 
-static void build_home(void)
+static void clear_children(lv_obj_t *obj)
+{
+    while (lv_obj_get_child_count(obj) > 0) {
+        lv_obj_delete(lv_obj_get_child(obj, 0));
+    }
+}
+
+static void build_screen(void)
 {
     s_scr = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(s_scr, lv_color_hex(COLOR_BG), 0);
     lv_obj_set_style_bg_opa(s_scr, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(s_scr, 0, 0);
 
-    label(s_scr, 16, 16, "AGENT LINK", COLOR_TEAL, &lv_font_montserrat_20);
-    label(s_scr, 16, 46, "DSH 通知接收器", COLOR_MUTED, &app_font_16_cjk);
+    label(s_scr, 16, 12, "AGENT", COLOR_TEAL, &app_font_20_cjk);
 
-    lv_obj_t *card = panel(s_scr, 12, 76, 216, 126, COLOR_PANEL);
-    lv_obj_set_style_border_width(card, 1, 0);
-    lv_obj_set_style_border_color(card, lv_color_hex(0x1F4350), 0);
+    s_counts = label(s_scr, 0, 16, "0 运行", COLOR_MUTED, &app_font_14_cjk);
+    lv_obj_set_width(s_counts, 110);
+    lv_obj_set_style_text_align(s_counts, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_align(s_counts, LV_ALIGN_TOP_RIGHT, -16, 16);
 
-    s_wifi_dot = lv_obj_create(card);
-    lv_obj_set_pos(s_wifi_dot, 14, 14);
-    lv_obj_set_size(s_wifi_dot, 8, 8);
-    lv_obj_set_style_bg_color(s_wifi_dot, lv_color_hex(COLOR_MUTED), 0);
-    lv_obj_set_style_bg_opa(s_wifi_dot, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(s_wifi_dot, 0, 0);
-    lv_obj_set_style_radius(s_wifi_dot, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_pad_all(s_wifi_dot, 0, 0);
-    lv_obj_set_scrollbar_mode(s_wifi_dot, LV_SCROLLBAR_MODE_OFF);
+    s_board = lv_obj_create(s_scr);
+    lv_obj_set_pos(s_board, 0, 40);
+    lv_obj_set_size(s_board, BOARD_WIDTH, BOARD_HEIGHT);
+    lv_obj_set_style_bg_opa(s_board, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_board, 0, 0);
+    lv_obj_set_style_pad_all(s_board, 0, 0);
+    lv_obj_set_scrollbar_mode(s_board, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_scroll_dir(s_board, LV_DIR_VER);
 
-    s_wifi_label = label(card, 30, 8, "Wi-Fi：启动中…", COLOR_INK, &app_font_16_cjk);
-    separator(card, 14, 32, 188);
-    s_ip_label = label(card, 14, 38, "IP：--", COLOR_INK, &app_font_16_cjk);
-    separator(card, 14, 58, 188);
-    s_battery_label = label(card, 14, 64, "电量：--", COLOR_INK, &app_font_16_cjk);
-    separator(card, 14, 84, 188);
-    s_hint_label = label(card, 14, 92, "USB 串口初始化中…", COLOR_MUTED, &app_font_16_cjk);
-
-    label(s_scr, 16, 216, "保持此页面打开", COLOR_MUTED, &app_font_16_cjk);
-    label(s_scr, 16, 280, "长按 OK 返回", COLOR_MUTED, &app_font_16_cjk);
+    label(s_scr, 12, 286, "OK 刷新", COLOR_MUTED, &app_font_14_cjk);
+    label(s_scr, 92, 286, "上下滚动", COLOR_MUTED, &app_font_14_cjk);
+    label(s_scr, 170, 286, "长按菜单", COLOR_MUTED, &app_font_14_cjk);
 
     lv_screen_load(s_scr);
 }
 
-static void refresh_status(void)
+static uint32_t session_color(agent_notify_session_state_t state)
 {
-    agent_notify_state_t state;
-    agent_notify_get_state(&state);
-
-    char text[64];
-    if (!state.started) {
-        snprintf(text, sizeof(text), "Wi-Fi：关闭");
-        if (s_wifi_dot) lv_obj_set_style_bg_color(s_wifi_dot, lv_color_hex(COLOR_RED), 0);
-    } else if (state.wifi_connected) {
-        snprintf(text, sizeof(text), "Wi-Fi：已连接");
-        if (s_wifi_dot) lv_obj_set_style_bg_color(s_wifi_dot, lv_color_hex(COLOR_GREEN), 0);
-    } else {
-        snprintf(text, sizeof(text), "Wi-Fi：等待连接");
-        if (s_wifi_dot) lv_obj_set_style_bg_color(s_wifi_dot, lv_color_hex(COLOR_AMBER), 0);
-    }
-    lv_label_set_text(s_wifi_label, text);
-
-    snprintf(text, sizeof(text), "IP：%s", state.ip[0] ? state.ip : "--");
-    lv_label_set_text(s_ip_label, text);
-
-    if (state.battery_soc >= 0) {
-        snprintf(text, sizeof(text), "电量：%d%% / %d mV", state.battery_soc, state.battery_mv);
-    } else {
-        snprintf(text, sizeof(text), "电量：-- / %d mV", state.battery_mv);
-    }
-    lv_label_set_text(s_battery_label, text);
-
-    lv_label_set_text(s_hint_label,
-                      state.serial_ready ? "USB 串口就绪" : "USB 串口不可用");
+    if (state == AGENT_SESSION_ERROR) return COLOR_RED;
+    if (state == AGENT_SESSION_RUNNING) return COLOR_ORANGE;
+    if (state == AGENT_SESSION_DONE) return COLOR_GREEN;
+    return COLOR_GREY;
 }
 
-static void close_notification(void)
+static const char *session_text(agent_notify_session_state_t state)
 {
-    if (!s_notify_active) return;
-    s_notify_active = false;
-    if (s_notify_scr) {
-        lv_obj_delete(s_notify_scr);
-        s_notify_scr = NULL;
-    }
-    s_notify_title = NULL;
-    s_notify_body = NULL;
-    if (s_scr) lv_screen_load(s_scr);
+    if (state == AGENT_SESSION_ERROR) return "失败";
+    if (state == AGENT_SESSION_RUNNING) return "运行";
+    if (state == AGENT_SESSION_DONE) return "完成";
+    return "空闲";
 }
 
-static void show_notification(const agent_notify_event_t *event)
+static int board_cue(const agent_notify_board_t *before, const agent_notify_board_t *after)
 {
-    close_notification();
+    int cue = 0;
+    for (int i = 0; i < after->count; ++i) {
+        agent_notify_session_state_t old_state = AGENT_SESSION_IDLE;
+        for (int j = 0; j < before->count; ++j) {
+            if (strcmp(before->sessions[j].id, after->sessions[i].id) == 0) {
+                old_state = before->sessions[j].state;
+                break;
+            }
+        }
+        if (old_state == after->sessions[i].state) continue;
+        if (after->sessions[i].state == AGENT_SESSION_ERROR) return AGENT_SFX_ERROR;
+        if (after->sessions[i].state == AGENT_SESSION_DONE) cue = AGENT_SFX_DONE;
+        else if (after->sessions[i].state == AGENT_SESSION_RUNNING && cue == 0) cue = AGENT_SFX_RUNNING;
+    }
+    return cue;
+}
 
-    uint32_t accent = COLOR_GREEN;
-    const char *kicker = "任务完成";
-    if (event->status == AGENT_NOTIFY_ERROR) {
-        accent = COLOR_RED;
-        kicker = "任务失败";
-    } else if (event->status == AGENT_NOTIFY_INFO) {
-        accent = COLOR_AMBER;
-        kicker = "通知";
+static void rebuild_board(const agent_notify_board_t *board)
+{
+    if (s_prev_valid) {
+        int cue = board_cue(&s_prev_board, board);
+        if (cue != 0) agent_sfx_play((agent_sfx_t)cue);
+    }
+    s_prev_board = *board;
+    s_prev_valid = true;
+
+    clear_children(s_board);
+
+    char count_text[32];
+    snprintf(count_text, sizeof(count_text), "%d 运行", board->running);
+    lv_label_set_text(s_counts, count_text);
+    lv_obj_set_style_text_color(s_counts,
+                                lv_color_hex(board->running > 0 ? COLOR_ORANGE : COLOR_MUTED), 0);
+
+    if (board->count == 0) {
+        lv_obj_t *empty = label(s_board, 0, 0, "暂无会话", COLOR_MUTED, &app_font_14_cjk);
+        lv_obj_center(empty);
+        return;
     }
 
-    s_notify_scr = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(s_notify_scr, lv_color_hex(COLOR_BG), 0);
-    lv_obj_set_style_bg_opa(s_notify_scr, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_all(s_notify_scr, 0, 0);
+    int y = 2;
+    char project[AGENT_NOTIFY_PROJECT_MAX] = "";
 
-    label(s_notify_scr, 196, 18, "DSH", COLOR_MUTED, &app_font_16_cjk);
-    chip(s_notify_scr, 16, 14, 92, 26, accent, kicker);
-    s_notify_title = label(s_notify_scr, 16, 48, event->title, COLOR_INK, &app_font_20_cjk);
-    lv_obj_set_width(s_notify_title, 208);
-    lv_obj_set_height(s_notify_title, 52);
-    lv_label_set_long_mode(s_notify_title, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_line_space(s_notify_title, 2, 0);
+    for (int i = 0; i < board->count; ++i) {
+        const agent_notify_session_t *session = &board->sessions[i];
+        if (strcmp(project, session->project) != 0) {
+            if (i > 0) y += 8;
+            lv_obj_t *band = lv_obj_create(s_board);
+            lv_obj_set_pos(band, 8, y - 2);
+            lv_obj_set_size(band, 224, 24);
+            lv_obj_set_style_bg_color(band, lv_color_hex(COLOR_PANEL), 0);
+            lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
+            lv_obj_set_style_border_width(band, 0, 0);
+            lv_obj_set_style_radius(band, 6, 0);
+            lv_obj_set_style_pad_all(band, 0, 0);
+            lv_obj_set_scrollbar_mode(band, LV_SCROLLBAR_MODE_OFF);
+            lv_obj_clear_flag(band, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *card = panel(s_notify_scr, 12, 110, 216, 148, COLOR_PANEL);
-    lv_obj_set_style_border_width(card, 1, 0);
-    lv_obj_set_style_border_color(card, lv_color_hex(0x1F4350), 0);
+            lv_obj_t *project_label = label(s_board, 16, y + 2, session->project, COLOR_TEAL, &app_font_16_cjk);
+            lv_obj_set_width(project_label, 208);
+            lv_label_set_long_mode(project_label, LV_LABEL_LONG_DOT);
+            snprintf(project, sizeof(project), "%s", session->project);
+            y += 24;
+        }
 
-    s_notify_body = lv_obj_create(card);
-    lv_obj_set_pos(s_notify_body, 14, 14);
-    lv_obj_set_size(s_notify_body, 188, 120);
-    lv_obj_set_style_bg_opa(s_notify_body, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(s_notify_body, 0, 0);
-    lv_obj_set_style_pad_all(s_notify_body, 0, 0);
-    lv_obj_set_scrollbar_mode(s_notify_body, LV_SCROLLBAR_MODE_AUTO);
-    lv_obj_set_scroll_dir(s_notify_body, LV_DIR_VER);
+        uint32_t color = session_color(session->state);
+        dot(s_board, 14, y + 6, color);
 
-    lv_obj_t *body = lv_label_create(s_notify_body);
-    lv_obj_set_width(body, 180);
-    lv_label_set_long_mode(body, LV_LABEL_LONG_WRAP);
-    lv_label_set_text(body, event->summary[0] ? event->summary : "(无内容)");
-    lv_obj_set_style_text_color(body, lv_color_hex(COLOR_INK), 0);
-    lv_obj_set_style_text_font(body, &app_font_16_cjk, 0);
-    lv_obj_set_style_text_line_space(body, 4, 0);
+        lv_obj_t *name = label(s_board, 26, y, session->session, COLOR_INK, &app_font_14_cjk);
+        lv_obj_set_width(name, 174);
+        lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
 
-    label(s_notify_scr, 16, 280, "OK 关闭", COLOR_MUTED, &app_font_16_cjk);
-    label(s_notify_scr, 132, 280, "上下键滚动", COLOR_MUTED, &app_font_16_cjk);
+        lv_obj_t *status = label(s_board, 204, y, session_text(session->state), color, &app_font_14_cjk);
+        lv_obj_set_width(status, 28);
+        lv_obj_set_style_text_align(status, LV_TEXT_ALIGN_RIGHT, 0);
 
-    s_notify_active = true;
-    lv_screen_load(s_notify_scr);
-    ESP_LOGI(TAG, "notification shown: %s", event->title);
+        y += 22;
+    }
+}
+
+static void refresh_board(void)
+{
+    agent_notify_board_t board;
+    agent_notify_get_board(&board);
+    if (board.revision == s_board_rev) return;
+    s_board_rev = board.revision;
+    rebuild_board(&board);
+}
+
+static void show_toast(const agent_notify_event_t *event)
+{
+    agent_sfx_play(AGENT_SFX_NOTIFY);
+    if (s_toast) {
+        lv_obj_delete(s_toast);
+        s_toast = NULL;
+    }
+
+    s_toast = lv_obj_create(s_scr);
+    lv_obj_set_pos(s_toast, 12, 246);
+    lv_obj_set_size(s_toast, 216, 36);
+    lv_obj_set_style_bg_color(s_toast, lv_color_hex(COLOR_PANEL), 0);
+    lv_obj_set_style_bg_opa(s_toast, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(s_toast, 1, 0);
+    lv_obj_set_style_border_color(s_toast, lv_color_hex(COLOR_TEAL), 0);
+    lv_obj_set_style_radius(s_toast, 10, 0);
+    lv_obj_set_style_pad_all(s_toast, 0, 0);
+    lv_obj_clear_flag(s_toast, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *text = label(s_toast, 10, 9, event->title, COLOR_INK, &app_font_14_cjk);
+    lv_obj_set_width(text, 196);
+    lv_label_set_long_mode(text, LV_LABEL_LONG_DOT);
+    s_toast_until = lv_tick_get() + 2500;
 }
 
 static void update_timer(lv_timer_t *timer)
 {
     (void)timer;
-    refresh_status();
+    refresh_board();
 
     agent_notify_event_t event;
     while (agent_notify_pop(&event, 0)) {
-        show_notification(&event);
+        show_toast(&event);
+    }
+
+    if (s_toast && (int32_t)(lv_tick_get() - s_toast_until) >= 0) {
+        lv_obj_delete(s_toast);
+        s_toast = NULL;
     }
 }
 
 void demo_agent_notify_enter(void)
 {
-    build_home();
-    s_timer = lv_timer_create(update_timer, 1000, NULL);
-    refresh_status();
+    build_screen();
+    s_board_rev = UINT32_MAX;
+    s_timer = lv_timer_create(update_timer, 250, NULL);
+    refresh_board();
 }
 
 void demo_agent_notify_exit(void)
@@ -256,16 +262,14 @@ void demo_agent_notify_exit(void)
         lv_timer_del(s_timer);
         s_timer = NULL;
     }
-    close_notification();
     if (s_scr) {
         lv_obj_delete(s_scr);
         s_scr = NULL;
     }
-    s_wifi_label = NULL;
-    s_wifi_dot = NULL;
-    s_ip_label = NULL;
-    s_battery_label = NULL;
-    s_hint_label = NULL;
+    s_board = NULL;
+    s_counts = NULL;
+    s_toast = NULL;
+    s_prev_valid = false;
 }
 
 esp_err_t demo_agent_notify_start(void)
@@ -274,19 +278,22 @@ esp_err_t demo_agent_notify_start(void)
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "agent_notify_start failed: %s", esp_err_to_name(err));
         if (bsp_lvgl_lock(250)) {
-            if (s_hint_label) {
-                lv_label_set_text(s_hint_label, "Service start failed");
-                lv_obj_set_style_text_color(s_hint_label, lv_color_hex(COLOR_RED), 0);
+            if (s_counts) {
+                lv_label_set_text(s_counts, "启动失败");
+                lv_obj_set_style_text_color(s_counts, lv_color_hex(COLOR_RED), 0);
             }
             bsp_lvgl_unlock();
         }
         return err;
     }
+    agent_sfx_start();
+    agent_sfx_play(AGENT_SFX_READY);
     return ESP_OK;
 }
 
 esp_err_t demo_agent_notify_stop(void)
 {
+    agent_sfx_stop();
     agent_notify_stop();
     return ESP_OK;
 }
@@ -296,16 +303,16 @@ void demo_agent_notify_key(bsp_btn_t btn, bsp_btn_ev_t ev)
     if (ev != BSP_BTN_CLICK && ev != BSP_BTN_LONG) return;
     if (!bsp_lvgl_lock(250)) return;
 
-    if (s_notify_active) {
-        if (btn == BSP_BTN_OK && (ev == BSP_BTN_CLICK || ev == BSP_BTN_LONG)) {
-            close_notification();
-        } else if (btn == BSP_BTN_UP && ev == BSP_BTN_CLICK && s_notify_body) {
-            lv_obj_scroll_by(s_notify_body, 0, -48, LV_ANIM_OFF);
-        } else if (btn == BSP_BTN_DOWN && ev == BSP_BTN_CLICK && s_notify_body) {
-            lv_obj_scroll_by(s_notify_body, 0, 48, LV_ANIM_OFF);
-        }
-    } else if (btn == BSP_BTN_OK && ev == BSP_BTN_CLICK) {
-        refresh_status();
+    if (s_toast && btn == BSP_BTN_OK) {
+        lv_obj_delete(s_toast);
+        s_toast = NULL;
+    } else if (s_board && btn == BSP_BTN_UP && ev == BSP_BTN_CLICK) {
+        lv_obj_scroll_by_bounded(s_board, 0, 44, LV_ANIM_OFF);
+    } else if (s_board && btn == BSP_BTN_DOWN && ev == BSP_BTN_CLICK) {
+        lv_obj_scroll_by_bounded(s_board, 0, -44, LV_ANIM_OFF);
+    } else if (s_board && btn == BSP_BTN_OK && ev == BSP_BTN_CLICK) {
+        s_board_rev = UINT32_MAX;
+        refresh_board();
     }
 
     bsp_lvgl_unlock();

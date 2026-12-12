@@ -13,6 +13,7 @@
 #include "esp_wifi.h"
 #include "esp_wifi_default.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lwip/ip4_addr.h"
 #include "nvs.h"
@@ -29,6 +30,8 @@ static const char *TAG = "agent_notify";
 #define AGENT_SERIAL_LINE 640
 
 static QueueHandle_t s_queue;
+static SemaphoreHandle_t s_board_lock;
+static agent_notify_board_t s_board;
 static httpd_handle_t s_httpd;
 static esp_netif_t *s_sta_netif;
 static esp_event_handler_instance_t s_wifi_handler;
@@ -106,6 +109,29 @@ static agent_notify_status_t parse_status(const char *status)
     return AGENT_NOTIFY_SUCCESS;
 }
 
+static agent_notify_session_state_t parse_session_state(const char *state)
+{
+    if (!state) return AGENT_SESSION_IDLE;
+    if (strcmp(state, "running") == 0) return AGENT_SESSION_RUNNING;
+    if (strcmp(state, "done") == 0) return AGENT_SESSION_DONE;
+    if (strcmp(state, "error") == 0) return AGENT_SESSION_ERROR;
+    return AGENT_SESSION_IDLE;
+}
+
+static bool board_equal(const agent_notify_board_t *left, const agent_notify_board_t *right)
+{
+    if (left->count != right->count) return false;
+    for (int i = 0; i < left->count; ++i) {
+        if (left->sessions[i].state != right->sessions[i].state ||
+            strcmp(left->sessions[i].id, right->sessions[i].id) != 0 ||
+            strcmp(left->sessions[i].project, right->sessions[i].project) != 0 ||
+            strcmp(left->sessions[i].session, right->sessions[i].session) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool enqueue_notification(const char *title, const char *summary, const char *status)
 {
     if (!s_queue) return false;
@@ -154,7 +180,7 @@ static esp_err_t http_health(httpd_req_t *req)
     if (!root) return ESP_ERR_NO_MEM;
     cJSON_AddBoolToObject(root, "ok", true);
     cJSON_AddStringToObject(root, "device", "AI Passport");
-    cJSON_AddStringToObject(root, "firmware", "0.1.0");
+    cJSON_AddStringToObject(root, "firmware", "0.3.0");
     cJSON_AddBoolToObject(root, "wifi", s_wifi_connected);
     cJSON_AddStringToObject(root, "ip", s_ip);
     return http_reply_json(req, "200 OK", root);
@@ -204,6 +230,66 @@ static esp_err_t http_notify(httpd_req_t *req)
     return http_reply_json(req, "202 Accepted", reply);
 }
 
+static esp_err_t http_sessions(httpd_req_t *req)
+{
+    if (!token_ok(req)) return http_reply_error(req, "401 Unauthorized", "invalid token");
+
+    char body[3072];
+    int received = httpd_req_recv(req, body, sizeof(body) - 1);
+    if (received <= 0) return http_reply_error(req, "400 Bad Request", "empty body");
+    if (received >= (int)sizeof(body) - 1) return http_reply_error(req, "413 Payload Too Large", "body too large");
+    body[received] = '\0';
+
+    cJSON *root = cJSON_Parse(body);
+    if (!root) return http_reply_error(req, "400 Bad Request", "invalid json");
+    const cJSON *sessions = cJSON_GetObjectItemCaseSensitive(root, "sessions");
+    if (!cJSON_IsArray(sessions)) {
+        cJSON_Delete(root);
+        return http_reply_error(req, "400 Bad Request", "sessions must be an array");
+    }
+
+    agent_notify_board_t next = { 0 };
+    const cJSON *item = NULL;
+    cJSON_ArrayForEach(item, sessions) {
+        if (next.count >= AGENT_NOTIFY_SESSION_MAX) break;
+        const cJSON *id = cJSON_GetObjectItemCaseSensitive(item, "id");
+        const cJSON *project = cJSON_GetObjectItemCaseSensitive(item, "project");
+        const cJSON *session = cJSON_GetObjectItemCaseSensitive(item, "session");
+        const cJSON *state = cJSON_GetObjectItemCaseSensitive(item, "state");
+        if (!cJSON_IsString(project) || !cJSON_IsString(session) ||
+            project->valuestring[0] == '\0' || session->valuestring[0] == '\0') {
+            continue;
+        }
+        agent_notify_session_t *dst = &next.sessions[next.count];
+        copy_text(dst->id, sizeof(dst->id), cJSON_IsString(id) ? id->valuestring : "");
+        copy_text(dst->project, sizeof(dst->project), project->valuestring);
+        copy_text(dst->session, sizeof(dst->session), session->valuestring);
+        dst->state = parse_session_state(cJSON_IsString(state) ? state->valuestring : "idle");
+        switch (dst->state) {
+        case AGENT_SESSION_RUNNING: next.running++; break;
+        case AGENT_SESSION_DONE: next.done++; break;
+        case AGENT_SESSION_ERROR: next.error++; break;
+        default: next.idle++; break;
+        }
+        next.count++;
+    }
+    cJSON_Delete(root);
+
+    if (!s_board_lock) return http_reply_error(req, "503 Service Unavailable", "board not ready");
+    xSemaphoreTake(s_board_lock, portMAX_DELAY);
+    if (!board_equal(&next, &s_board)) {
+        next.revision = s_board.revision + 1;
+        s_board = next;
+    }
+    xSemaphoreGive(s_board_lock);
+
+    cJSON *reply = cJSON_CreateObject();
+    if (!reply) return ESP_ERR_NO_MEM;
+    cJSON_AddBoolToObject(reply, "ok", true);
+    cJSON_AddNumberToObject(reply, "count", next.count);
+    return http_reply_json(req, "202 Accepted", reply);
+}
+
 static const httpd_uri_t s_health_uri = {
     .uri = "/api/v1/health",
     .method = HTTP_GET,
@@ -219,6 +305,11 @@ static const httpd_uri_t s_notify_uri = {
     .method = HTTP_POST,
     .handler = http_notify,
 };
+static const httpd_uri_t s_sessions_uri = {
+    .uri = "/api/v1/sessions",
+    .method = HTTP_POST,
+    .handler = http_sessions,
+};
 
 static esp_err_t http_start(void)
 {
@@ -226,7 +317,7 @@ static esp_err_t http_start(void)
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = AGENT_HTTP_PORT;
-    config.max_uri_handlers = 4;
+    config.max_uri_handlers = 5;
     config.stack_size = 8192;
     config.lru_purge_enable = true;
 
@@ -240,6 +331,7 @@ static esp_err_t http_start(void)
     err = httpd_register_uri_handler(s_httpd, &s_health_uri);
     if (err == ESP_OK) err = httpd_register_uri_handler(s_httpd, &s_status_uri);
     if (err == ESP_OK) err = httpd_register_uri_handler(s_httpd, &s_notify_uri);
+    if (err == ESP_OK) err = httpd_register_uri_handler(s_httpd, &s_sessions_uri);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "HTTP handler registration failed: %s", esp_err_to_name(err));
         httpd_stop(s_httpd);
@@ -631,6 +723,10 @@ esp_err_t agent_notify_start(void)
         s_queue = xQueueCreate(AGENT_QUEUE_DEPTH, sizeof(agent_notify_event_t));
         if (!s_queue) return ESP_ERR_NO_MEM;
     }
+    if (!s_board_lock) {
+        s_board_lock = xSemaphoreCreateMutex();
+        if (!s_board_lock) return ESP_ERR_NO_MEM;
+    }
 
     esp_err_t err = demo_radio_nvs_prepare();
     if (err != ESP_OK) goto fail;
@@ -684,4 +780,14 @@ void agent_notify_get_state(agent_notify_state_t *out)
     copy_text(out->ip, sizeof(out->ip), s_ip);
     out->battery_soc = bsp_battery_soc();
     out->battery_mv = bsp_battery_mv();
+}
+
+void agent_notify_get_board(agent_notify_board_t *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (!s_board_lock) return;
+    xSemaphoreTake(s_board_lock, portMAX_DELAY);
+    *out = s_board;
+    xSemaphoreGive(s_board_lock);
 }

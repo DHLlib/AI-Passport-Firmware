@@ -8,12 +8,40 @@
 
 #define AGENT_NOTIFY_TITLE_MAX 64
 #define AGENT_NOTIFY_SUMMARY_MAX 384
+#define AGENT_NOTIFY_SESSION_MAX 8
+#define AGENT_NOTIFY_SESSION_ID_MAX 40
+#define AGENT_NOTIFY_PROJECT_MAX 48
+#define AGENT_NOTIFY_SESSION_LABEL_MAX 48
 
 typedef enum {
     AGENT_NOTIFY_INFO = 0,
     AGENT_NOTIFY_SUCCESS,
     AGENT_NOTIFY_ERROR,
 } agent_notify_status_t;
+
+typedef enum {
+    AGENT_SESSION_IDLE = 0,
+    AGENT_SESSION_RUNNING,
+    AGENT_SESSION_DONE,
+    AGENT_SESSION_ERROR,
+} agent_notify_session_state_t;
+
+typedef struct {
+    char id[AGENT_NOTIFY_SESSION_ID_MAX];
+    char project[AGENT_NOTIFY_PROJECT_MAX];
+    char session[AGENT_NOTIFY_SESSION_LABEL_MAX];
+    agent_notify_session_state_t state;
+} agent_notify_session_t;
+
+typedef struct {
+    uint32_t revision;
+    int count;
+    int running;
+    int done;
+    int error;
+    int idle;
+    agent_notify_session_t sessions[AGENT_NOTIFY_SESSION_MAX];
+} agent_notify_board_t;
 
 typedef struct {
     char title[AGENT_NOTIFY_TITLE_MAX];
@@ -41,3 +69,6 @@ bool agent_notify_pop(agent_notify_event_t *out, TickType_t wait);
 
 // 拷贝当前状态，供 UI 查询。
 void agent_notify_get_state(agent_notify_state_t *out);
+
+// 拷贝最近一次会话看板快照，供 UI 查询。
+void agent_notify_get_board(agent_notify_board_t *out);

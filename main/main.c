@@ -216,6 +216,13 @@ static void on_key(bsp_btn_t btn, bsp_btn_ev_t ev, void *user) {
     (void)xQueueSend(s_input_queue, &input, 0);
 }
 
+static void enter_agent_link(void) {
+    const size_t index = DEMO_COUNT - 1;
+    s_navigation.selected = index;
+    s_navigation.active = (int)index;
+    demo_agent_notify_enter();
+}
+
 void app_main(void) {
     ESP_LOGI(TAG, "FoloToy AI Passport BSP demo 启动");
     const uint32_t wake_causes = esp_sleep_get_wakeup_causes();
@@ -269,11 +276,17 @@ void app_main(void) {
     s_ok[4] = true;                                    // 页面内按需初始化并显示错误
     s_ok[5] = true;
     s_ok[6] = true;
-    s_ok[7] = true;                                    // Agent Link 页面内启动/显示错误
+    s_ok[7] = true;                                    // Agent Link 开机默认页
 
     if (bsp_lvgl_lock(1000)) {
-        enter_menu();
+        // 设备开机直接显示 Agent Link，不再要求用户先进入菜单。
+        enter_agent_link();
         bsp_lvgl_unlock();
+
+        esp_err_t agent_err = demo_agent_notify_start();
+        if (agent_err != ESP_OK) {
+            ESP_LOGE(TAG, "Agent Link 开机启动失败: %s", esp_err_to_name(agent_err));
+        }
         s_input_ready = true;
     }
 
