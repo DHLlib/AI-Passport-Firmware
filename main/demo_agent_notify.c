@@ -154,7 +154,7 @@ static void build_screen(void)
     lv_obj_set_style_bg_opa(s_scr, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(s_scr, 0, 0);
 
-    label(s_scr, 16, 12, "AGENT", COLOR_TEAL, &app_font_20_cjk);
+    label(s_scr, 16, 12, "Notice", COLOR_TEAL, &app_font_20_cjk);
 
     s_counts = label(s_scr, 0, 16, "0 运行", COLOR_MUTED, &app_font_14_cjk);
     lv_obj_set_width(s_counts, 86);
