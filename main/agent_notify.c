@@ -428,6 +428,7 @@ static esp_err_t http_sessions(httpd_req_t *req)
             cJSON_Delete(root);
             return http_reply_error(req, "503 Service Unavailable", "board not ready");
         }
+        bool tracked = false;
         xSemaphoreTake(s_board_lock, portMAX_DELAY);
         prune_sources_locked();
         agent_source_t *slot = find_source_locked(source_name);
@@ -442,6 +443,7 @@ static esp_err_t http_sessions(httpd_req_t *req)
         if (slot) {
             if (slot->name[0] == '\0') copy_text(slot->name, sizeof(slot->name), source_name);
             slot->last_seen_us = esp_timer_get_time();
+            tracked = true;
         }
         xSemaphoreGive(s_board_lock);
         cJSON_Delete(root);
@@ -451,6 +453,10 @@ static esp_err_t http_sessions(httpd_req_t *req)
         cJSON_AddBoolToObject(reply, "ok", true);
         cJSON_AddStringToObject(reply, "source", source_name);
         cJSON_AddBoolToObject(reply, "presence", true);
+        cJSON_AddBoolToObject(reply, "tracked", tracked);
+        if (!tracked) {
+            ESP_LOGW(TAG, "presence dropped: all %d source slots are busy", AGENT_SOURCE_MAX);
+        }
         return http_reply_json(req, "202 Accepted", reply);
     }
 
