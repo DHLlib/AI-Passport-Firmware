@@ -6,6 +6,7 @@
 
 #include "cJSON.h"
 #include "driver/usb_serial_jtag.h"
+#include "esp_app_desc.h"
 #include "esp_event.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -25,6 +26,14 @@
 #include <string.h>
 
 static const char *TAG = "agent_notify";
+
+// Firmware version comes from the app descriptor built from CMake PROJECT_VER,
+// so the HTTP and serial protocols can never drift apart again.
+static const char *firmware_version(void)
+{
+    const esp_app_desc_t *desc = esp_app_get_description();
+    return (desc && desc->version[0]) ? desc->version : "unknown";
+}
 
 #define AGENT_NVS_NAMESPACE "passport"
 #define AGENT_HTTP_PORT 8080
@@ -350,7 +359,7 @@ static esp_err_t http_health(httpd_req_t *req)
     if (!root) return ESP_ERR_NO_MEM;
     cJSON_AddBoolToObject(root, "ok", true);
     cJSON_AddStringToObject(root, "device", "AI Passport");
-    cJSON_AddStringToObject(root, "firmware", "0.4.3");
+    cJSON_AddStringToObject(root, "firmware", firmware_version());
     cJSON_AddBoolToObject(root, "wifi", s_wifi_connected);
     cJSON_AddStringToObject(root, "ip", s_ip);
     cJSON_AddNumberToObject(root, "uptime_ms", (double)(esp_timer_get_time() / 1000));
@@ -760,7 +769,7 @@ static void serial_handle(const char *json)
         if (reply) {
             cJSON_AddBoolToObject(reply, "ok", true);
             cJSON_AddStringToObject(reply, "device", "AI Passport");
-            cJSON_AddStringToObject(reply, "firmware", "0.1.0");
+            cJSON_AddStringToObject(reply, "firmware", firmware_version());
             serial_reply(reply);
         }
     } else if (strcmp(cmd, "wifi.status") == 0) {

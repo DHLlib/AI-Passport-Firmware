@@ -16,6 +16,7 @@ idf_component_register(
          "demo_agent_notify.c"
     INCLUDE_DIRS "."
     REQUIRES bsp bt esp_event esp_hw_support esp_http_server esp_netif esp_timer esp_wifi driver json lwip nvs_flash
+    PRIV_REQUIRES esp_app_format
 )
 
 target_sources(${COMPONENT_LIB} PRIVATE
