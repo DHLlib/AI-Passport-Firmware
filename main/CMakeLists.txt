@@ -12,6 +12,7 @@ idf_component_register(
          "demo_ble.c"
          "demo_low_power.c"
          "agent_notify.c"
+         "agent_board.c"
          "agent_sfx.c"
          "demo_agent_notify.c"
     INCLUDE_DIRS "."

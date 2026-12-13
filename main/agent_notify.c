@@ -41,31 +41,13 @@ static const char *firmware_version(void)
 #define AGENT_SERIAL_LINE 640
 
 #define AGENT_SOURCE_MAX AGENT_NOTIFY_SOURCE_MAX
-#define AGENT_SOURCE_SESSIONS 8
-#define AGENT_SOURCE_NAME_MAX 24
+#define AGENT_SOURCE_SESSIONS AGENT_NOTIFY_SOURCE_SESSIONS
 #define AGENT_SOURCE_TTL_US (20LL * 1000 * 1000)
-
-typedef struct {
-    char name[AGENT_SOURCE_NAME_MAX];
-    int count;
-    int64_t last_seen_us;
-    agent_notify_session_t sessions[AGENT_SOURCE_SESSIONS];
-} agent_source_t;
 
 static QueueHandle_t s_queue;
 static SemaphoreHandle_t s_board_lock;
 static agent_notify_board_t s_board;
 static agent_source_t s_sources[AGENT_SOURCE_MAX];
-static agent_notify_session_t s_merged[AGENT_SOURCE_MAX * AGENT_SOURCE_SESSIONS];
-
-typedef struct {
-    char source[AGENT_NOTIFY_SOURCE_NAME_MAX];
-    char name[AGENT_NOTIFY_PROJECT_MAX];
-    int rank;
-} agent_project_rank_t;
-
-static agent_project_rank_t s_projects[AGENT_SOURCE_MAX * AGENT_SOURCE_SESSIONS];
-static int s_project_count;
 static httpd_handle_t s_httpd;
 static esp_netif_t *s_sta_netif;
 static esp_event_handler_instance_t s_wifi_handler;
@@ -143,172 +125,28 @@ static agent_notify_status_t parse_status(const char *status)
     return AGENT_NOTIFY_SUCCESS;
 }
 
-static agent_notify_session_state_t parse_session_state(const char *state)
-{
-    if (!state) return AGENT_SESSION_IDLE;
-    if (strcmp(state, "running") == 0) return AGENT_SESSION_RUNNING;
-    if (strcmp(state, "done") == 0) return AGENT_SESSION_DONE;
-    if (strcmp(state, "error") == 0) return AGENT_SESSION_ERROR;
-    return AGENT_SESSION_IDLE;
-}
-
-static bool board_equal(const agent_notify_board_t *left, const agent_notify_board_t *right)
-{
-    if (left->count != right->count) return false;
-    for (int i = 0; i < left->count; ++i) {
-        if (left->sessions[i].state != right->sessions[i].state ||
-            strcmp(left->sessions[i].id, right->sessions[i].id) != 0 ||
-            strcmp(left->sessions[i].source, right->sessions[i].source) != 0 ||
-            strcmp(left->sessions[i].project, right->sessions[i].project) != 0 ||
-            strcmp(left->sessions[i].session, right->sessions[i].session) != 0) {
-            return false;
-        }
-    }
-    return true;
-}
-
-static int state_rank(agent_notify_session_state_t state)
-{
-    switch (state) {
-    case AGENT_SESSION_RUNNING: return 0;
-    case AGENT_SESSION_ERROR: return 1;
-    case AGENT_SESSION_DONE: return 2;
-    default: return 3;
-    }
-}
-
-static int project_rank(const char *source, const char *project)
-{
-    for (int i = 0; i < s_project_count; ++i) {
-        if (strcmp(s_projects[i].source, source) == 0 &&
-            strcmp(s_projects[i].name, project) == 0) return s_projects[i].rank;
-    }
-    return 3;
-}
-
-static void build_project_ranks(int total)
-{
-    s_project_count = 0;
-    for (int i = 0; i < total; ++i) {
-        int slot = -1;
-        for (int j = 0; j < s_project_count; ++j) {
-            if (strcmp(s_projects[j].source, s_merged[i].source) == 0 &&
-                strcmp(s_projects[j].name, s_merged[i].project) == 0) {
-                slot = j;
-                break;
-            }
-        }
-        if (slot < 0 && s_project_count < (int)(sizeof(s_projects) / sizeof(s_projects[0]))) {
-            slot = s_project_count++;
-            copy_text(s_projects[slot].source, sizeof(s_projects[slot].source), s_merged[i].source);
-            copy_text(s_projects[slot].name, sizeof(s_projects[slot].name), s_merged[i].project);
-            s_projects[slot].rank = 3;
-        }
-        if (slot >= 0) {
-            int rank = state_rank(s_merged[i].state);
-            if (rank < s_projects[slot].rank) s_projects[slot].rank = rank;
-        }
-    }
-}
-
-static int session_cmp(const agent_notify_session_t *left, const agent_notify_session_t *right)
-{
-    int left_project = project_rank(left->source, left->project);
-    int right_project = project_rank(right->source, right->project);
-    if (left_project != right_project) return left_project - right_project;
-
-    int source_cmp = strcmp(left->source, right->source);
-    if (source_cmp != 0) return source_cmp;
-
-    int project_cmp = strcmp(left->project, right->project);
-    if (project_cmp != 0) return project_cmp;
-
-    int left_state = state_rank(left->state);
-    int right_state = state_rank(right->state);
-    if (left_state != right_state) return left_state - right_state;
-
-    int session_cmp = strcmp(left->session, right->session);
-    if (session_cmp != 0) return session_cmp;
-
-    return strcmp(left->id, right->id);
-}
-
+// 下面四个 _locked 包装假定调用方已持有 s_board_lock；纯逻辑本体在 agent_board.c，
+// 那样才能在宿主机上跑测试。
 static void rebuild_board_locked(void)
 {
-    int total = 0;
-    for (int source = 0; source < AGENT_SOURCE_MAX; ++source) {
-        for (int i = 0; i < s_sources[source].count && total < (int)(sizeof(s_merged) / sizeof(s_merged[0])); ++i) {
-            // Idle means "no task to show"; keep it out of the board.
-            if (s_sources[source].sessions[i].state == AGENT_SESSION_IDLE) continue;
-            s_merged[total] = s_sources[source].sessions[i];
-            copy_text(s_merged[total].source, sizeof(s_merged[total].source), s_sources[source].name);
-            ++total;
-        }
-    }
-
-    // Stable order keeps alternating source snapshots from reshuffling the board.
-    build_project_ranks(total);
-    for (int i = 1; i < total; ++i) {
-        agent_notify_session_t key = s_merged[i];
-        int j = i - 1;
-        while (j >= 0 && session_cmp(&s_merged[j], &key) > 0) {
-            s_merged[j + 1] = s_merged[j];
-            --j;
-        }
-        s_merged[j + 1] = key;
-    }
-
-    agent_notify_board_t next = { 0 };
-    next.count = total > AGENT_NOTIFY_SESSION_MAX ? AGENT_NOTIFY_SESSION_MAX : total;
-    for (int i = 0; i < next.count; ++i) {
-        next.sessions[i] = s_merged[i];
-        switch (next.sessions[i].state) {
-        case AGENT_SESSION_RUNNING: next.running++; break;
-        case AGENT_SESSION_DONE: next.done++; break;
-        case AGENT_SESSION_ERROR: next.error++; break;
-        default: next.idle++; break;
-        }
-    }
-
-    if (!board_equal(&next, &s_board)) {
-        next.revision = s_board.revision + 1;
-        s_board = next;
-    }
+    agent_board_rebuild(s_sources, AGENT_SOURCE_MAX, &s_board);
 }
 
 static void prune_sources_locked(void)
 {
-    int64_t now = esp_timer_get_time();
-    for (int i = 0; i < AGENT_SOURCE_MAX; ++i) {
-        if (s_sources[i].last_seen_us == 0) continue;
-        if (now - s_sources[i].last_seen_us <= AGENT_SOURCE_TTL_US) continue;
-        memset(&s_sources[i], 0, sizeof(s_sources[i]));
-    }
+    agent_board_prune(s_sources, AGENT_SOURCE_MAX, esp_timer_get_time(), AGENT_SOURCE_TTL_US);
 }
 
 static agent_source_t *find_source_locked(const char *name)
 {
-    for (int i = 0; i < AGENT_SOURCE_MAX; ++i) {
-        if (s_sources[i].name[0] != '\0' && strcmp(s_sources[i].name, name) == 0) {
-            return &s_sources[i];
-        }
-    }
-    return NULL;
+    int index = agent_board_find_source(s_sources, AGENT_SOURCE_MAX, name);
+    return index < 0 ? NULL : &s_sources[index];
 }
 
 static agent_source_t *source_slot_locked(const char *name)
 {
-    agent_source_t *existing = find_source_locked(name);
-    if (existing) return existing;
-    for (int i = 0; i < AGENT_SOURCE_MAX; ++i) {
-        if (s_sources[i].last_seen_us == 0) return &s_sources[i];
-    }
-
-    int oldest = 0;
-    for (int i = 1; i < AGENT_SOURCE_MAX; ++i) {
-        if (s_sources[i].last_seen_us < s_sources[oldest].last_seen_us) oldest = i;
-    }
-    return &s_sources[oldest];
+    int index = agent_board_pick_slot(s_sources, AGENT_SOURCE_MAX, name);
+    return index < 0 ? NULL : &s_sources[index];
 }
 
 static bool enqueue_notification(const char *title, const char *summary, const char *status)
@@ -493,7 +331,7 @@ static esp_err_t http_sessions(httpd_req_t *req)
         copy_text(dst->id, sizeof(dst->id), cJSON_IsString(id) ? id->valuestring : "");
         copy_text(dst->project, sizeof(dst->project), project->valuestring);
         copy_text(dst->session, sizeof(dst->session), session->valuestring);
-        dst->state = parse_session_state(cJSON_IsString(state) ? state->valuestring : "idle");
+        dst->state = agent_board_parse_state(cJSON_IsString(state) ? state->valuestring : "idle");
         incoming.count++;
     }
     cJSON_Delete(root);

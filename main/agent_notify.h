@@ -3,60 +3,18 @@
 
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
+
+// 看板的数据结构与纯逻辑在 agent_board.h 里，那一层不依赖 ESP-IDF，可宿主测试。
+#include "agent_board.h"
+
 #include <stdbool.h>
 #include <stdint.h>
-
-#define AGENT_NOTIFY_TITLE_MAX 64
-#define AGENT_NOTIFY_SUMMARY_MAX 384
-#define AGENT_NOTIFY_SESSION_MAX 12
-#define AGENT_NOTIFY_SOURCE_MAX 4
-#define AGENT_NOTIFY_SESSION_ID_MAX 40
-#define AGENT_NOTIFY_PROJECT_MAX 48
-#define AGENT_NOTIFY_SESSION_LABEL_MAX 48
-#define AGENT_NOTIFY_SOURCE_NAME_MAX 24
 
 typedef enum {
     AGENT_NOTIFY_INFO = 0,
     AGENT_NOTIFY_SUCCESS,
     AGENT_NOTIFY_ERROR,
 } agent_notify_status_t;
-
-typedef enum {
-    AGENT_SESSION_IDLE = 0,
-    AGENT_SESSION_RUNNING,
-    AGENT_SESSION_DONE,
-    AGENT_SESSION_ERROR,
-} agent_notify_session_state_t;
-
-typedef struct {
-    char id[AGENT_NOTIFY_SESSION_ID_MAX];
-    char source[AGENT_NOTIFY_SOURCE_NAME_MAX];
-    char project[AGENT_NOTIFY_PROJECT_MAX];
-    char session[AGENT_NOTIFY_SESSION_LABEL_MAX];
-    agent_notify_session_state_t state;
-} agent_notify_session_t;
-
-typedef struct {
-    char name[AGENT_NOTIFY_SOURCE_NAME_MAX];
-    bool active;
-    uint32_t age_ms;
-    int total;
-    int running;
-    int done;
-    int error;
-} agent_notify_source_stats_t;
-
-typedef struct {
-    uint32_t revision;
-    int count;
-    int running;
-    int done;
-    int error;
-    int idle;
-    int source_count;
-    agent_notify_source_stats_t sources[AGENT_NOTIFY_SOURCE_MAX];
-    agent_notify_session_t sessions[AGENT_NOTIFY_SESSION_MAX];
-} agent_notify_board_t;
 
 typedef struct {
     char title[AGENT_NOTIFY_TITLE_MAX];
