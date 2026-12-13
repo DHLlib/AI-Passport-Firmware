@@ -277,13 +277,20 @@ static void prune_sources_locked(void)
     }
 }
 
-static agent_source_t *source_slot_locked(const char *name)
+static agent_source_t *find_source_locked(const char *name)
 {
     for (int i = 0; i < AGENT_SOURCE_MAX; ++i) {
         if (s_sources[i].name[0] != '\0' && strcmp(s_sources[i].name, name) == 0) {
             return &s_sources[i];
         }
     }
+    return NULL;
+}
+
+static agent_source_t *source_slot_locked(const char *name)
+{
+    agent_source_t *existing = find_source_locked(name);
+    if (existing) return existing;
     for (int i = 0; i < AGENT_SOURCE_MAX; ++i) {
         if (s_sources[i].last_seen_us == 0) return &s_sources[i];
     }
@@ -408,16 +415,53 @@ static esp_err_t http_sessions(httpd_req_t *req)
 
     cJSON *root = cJSON_Parse(body);
     if (!root) return http_reply_error(req, "400 Bad Request", "invalid json");
-    const cJSON *sessions = cJSON_GetObjectItemCaseSensitive(root, "sessions");
     const cJSON *source_item = cJSON_GetObjectItemCaseSensitive(root, "source");
+    const cJSON *presence_item = cJSON_GetObjectItemCaseSensitive(root, "presence");
+    const char *source_name = cJSON_IsString(source_item) && source_item->valuestring[0]
+        ? source_item->valuestring : "Agent";
+    char source_buf[AGENT_NOTIFY_SOURCE_NAME_MAX];
+    copy_text(source_buf, sizeof(source_buf), source_name);
+    source_name = source_buf;
+
+    if (cJSON_IsTrue(presence_item)) {
+        if (!s_board_lock) {
+            cJSON_Delete(root);
+            return http_reply_error(req, "503 Service Unavailable", "board not ready");
+        }
+        xSemaphoreTake(s_board_lock, portMAX_DELAY);
+        prune_sources_locked();
+        agent_source_t *slot = find_source_locked(source_name);
+        if (!slot) {
+            for (int i = 0; i < AGENT_SOURCE_MAX; ++i) {
+                if (s_sources[i].last_seen_us == 0) {
+                    slot = &s_sources[i];
+                    break;
+                }
+            }
+        }
+        if (slot) {
+            if (slot->name[0] == '\0') copy_text(slot->name, sizeof(slot->name), source_name);
+            slot->last_seen_us = esp_timer_get_time();
+        }
+        xSemaphoreGive(s_board_lock);
+        cJSON_Delete(root);
+
+        cJSON *reply = cJSON_CreateObject();
+        if (!reply) return ESP_ERR_NO_MEM;
+        cJSON_AddBoolToObject(reply, "ok", true);
+        cJSON_AddStringToObject(reply, "source", source_name);
+        cJSON_AddBoolToObject(reply, "presence", true);
+        return http_reply_json(req, "202 Accepted", reply);
+    }
+
+    const cJSON *sessions = cJSON_GetObjectItemCaseSensitive(root, "sessions");
     if (!cJSON_IsArray(sessions)) {
         cJSON_Delete(root);
         return http_reply_error(req, "400 Bad Request", "sessions must be an array");
     }
 
     agent_source_t incoming = { 0 };
-    copy_text(incoming.name, sizeof(incoming.name),
-              cJSON_IsString(source_item) && source_item->valuestring[0] ? source_item->valuestring : "Agent");
+    copy_text(incoming.name, sizeof(incoming.name), source_name);
 
     const cJSON *item = NULL;
     cJSON_ArrayForEach(item, sessions) {
