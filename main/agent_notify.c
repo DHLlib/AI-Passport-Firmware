@@ -337,19 +337,29 @@ static esp_err_t http_sessions(httpd_req_t *req)
     cJSON_Delete(root);
 
     if (!s_board_lock) return http_reply_error(req, "503 Service Unavailable", "board not ready");
+    bool tracked = false;
     xSemaphoreTake(s_board_lock, portMAX_DELAY);
     prune_sources_locked();
     agent_source_t *slot = source_slot_locked(incoming.name);
-    *slot = incoming;
-    slot->last_seen_us = esp_timer_get_time();
-    rebuild_board_locked();
+    if (slot) {
+        *slot = incoming;
+        slot->last_seen_us = esp_timer_get_time();
+        rebuild_board_locked();
+        tracked = true;
+    }
     xSemaphoreGive(s_board_lock);
 
     cJSON *reply = cJSON_CreateObject();
     if (!reply) return ESP_ERR_NO_MEM;
     cJSON_AddBoolToObject(reply, "ok", true);
     cJSON_AddStringToObject(reply, "source", incoming.name);
-    cJSON_AddNumberToObject(reply, "count", incoming.count);
+    cJSON_AddBoolToObject(reply, "tracked", tracked);
+    cJSON_AddNumberToObject(reply, "count", tracked ? incoming.count : 0);
+    if (!tracked) {
+        cJSON_AddStringToObject(reply, "reason", "source slots full");
+        ESP_LOGW(TAG, "sessions dropped: all %d source slots are busy (source=%s)",
+                 AGENT_SOURCE_MAX, incoming.name);
+    }
     return http_reply_json(req, "202 Accepted", reply);
 }
 

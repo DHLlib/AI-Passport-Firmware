@@ -91,12 +91,8 @@ int agent_board_pick_slot(agent_source_t *sources, int source_max, const char *n
     for (int i = 0; i < source_max; ++i) {
         if (sources[i].last_seen_us == 0) return i;
     }
-
-    int oldest = 0;
-    for (int i = 1; i < source_max; ++i) {
-        if (sources[i].last_seen_us < sources[oldest].last_seen_us) oldest = i;
-    }
-    return oldest;
+    // 满载时不淘汰任何活跃来源；由调用方拒绝新来源，等 TTL 回收空槽。
+    return -1;
 }
 
 static int project_rank(const char *source, const char *project)

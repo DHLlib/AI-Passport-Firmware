@@ -10,8 +10,8 @@
 
 #define AGENT_NOTIFY_TITLE_MAX 64
 #define AGENT_NOTIFY_SUMMARY_MAX 384
-#define AGENT_NOTIFY_SESSION_MAX 12
-#define AGENT_NOTIFY_SOURCE_MAX 4
+#define AGENT_NOTIFY_SESSION_MAX 16
+#define AGENT_NOTIFY_SOURCE_MAX 8
 #define AGENT_NOTIFY_SESSION_ID_MAX 40
 #define AGENT_NOTIFY_PROJECT_MAX 48
 #define AGENT_NOTIFY_SESSION_LABEL_MAX 48
@@ -80,7 +80,7 @@ void agent_board_prune(agent_source_t *sources, int source_max, int64_t now_us, 
 // 按名字查找来源，返回下标，未找到返回 -1。
 int agent_board_find_source(const agent_source_t *sources, int source_max, const char *name);
 
-// 为 name 选一个槽位：同名优先，其次空槽，最后淘汰最久未上报的源（LRU）。
+// 为 name 选一个槽位：同名优先，其次空槽；满了返回 -1（不抢占活跃来源）。
 // 返回下标；source_max 为 0 时返回 -1。
 int agent_board_pick_slot(agent_source_t *sources, int source_max, const char *name);
 

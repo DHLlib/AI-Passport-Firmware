@@ -89,10 +89,13 @@ static void test_find_and_pick(void)
     // 新名字落到空槽。
     CHECK(agent_board_pick_slot(sources, 2, "beta") == 1);
 
-    // 全满时淘汰最久未上报的源。
+    // 全满时不抢占活跃来源，返回 -1；等 TTL 清掉空槽后才能接纳新来源。
     fill_source(&sources[0], "old", 100);
     fill_source(&sources[1], "new", 900);
-    CHECK(agent_board_pick_slot(sources, 2, "third") == 0);
+    CHECK(agent_board_pick_slot(sources, 2, "third") == -1);
+    CHECK(agent_board_find_source(sources, 2, "old") == 0);
+    CHECK(agent_board_find_source(sources, 2, "new") == 1);
+    CHECK(agent_board_pick_slot(sources, 2, "new") == 1);
 
     CHECK(agent_board_find_source(sources, 0, "old") == -1);
     CHECK(agent_board_pick_slot(sources, 0, "old") == -1);
