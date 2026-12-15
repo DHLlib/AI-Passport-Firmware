@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="许可：MIT" src="https://img.shields.io/badge/license-MIT-2ea44f?style=flat-square"></a>
-  <a href="#构建与测试"><img alt="固件 0.4.5" src="https://img.shields.io/badge/firmware-0.4.5-94a3b8?style=flat-square"></a>
+  <a href="#构建与测试"><img alt="固件 0.4.6" src="https://img.shields.io/badge/firmware-0.4.6-94a3b8?style=flat-square"></a>
   <a href="docs/development/engineering/build-and-test.zh_CN.md"><img alt="ESP-IDF 5.5.3" src="https://img.shields.io/badge/ESP--IDF-5.5.3-blue?style=flat-square"></a>
   <a href="https://github.com/DHLlib/Agent-Notice"><img alt="宿主工具：Agent Notice" src="https://img.shields.io/badge/host%20tooling-Agent%20Notice-5eead4?style=flat-square"></a>
   <a href="https://github.com/FoloToy/ai-passport"><img alt="上游：FoloToy AI Passport" src="https://img.shields.io/badge/upstream-FoloToy%20AI%20Passport-64748b?style=flat-square"></a>
@@ -38,10 +38,14 @@
 - **六个 Agent 同上一块看板** — 显示 DSH、Kimi Code、Claude Code、OpenClaw、Hermes 和 Codex 的会话，按 `Agent/项目` 分组；运行中为橙色、已完成为绿色、失败为红色，空闲会话不上屏。
 - **两个页面** — 会话看板和 Agent 统计；内容超过一屏时都可以用上下键滚动。
 - **稳定的来源槽** — 最多 8 个来源、每个来源 8 个会话、合并后整板 16 个会话。8 个来源槽全满时，新来源会被拒绝（`tracked:false`），不会挤掉活跃来源；静默 20 秒的来源会被淘汰。
-- **只走本地连接** — HTTP 接口（`/api/v1/health`、`/api/v1/status`、`/api/v1/notify`、`/api/v1/sessions`）和 USB `@PASSPORT` 串口协议。不会把 Assistant 回复正文发送到设备。
+- **只走本地连接** — HTTP 接口（`/api/v1/health`、`/api/v1/status`、`/api/v1/auth`、`/api/v1/notify`、`/api/v1/sessions`）和 USB `@PASSPORT` 串口协议。可选的 token 保护使用 `X-Passport-Token` 请求头。不会把 Assistant 回复正文发送到设备。
 - **省堆的界面** — LVGL 行按需创建，并且只在当前可见页面上创建，内存占用跟随当前数据量。
 
-当前固件版本：**0.4.5**。
+当前固件版本：**0.4.6**。
+
+## 设备协议
+
+0.4.6 固件在 health 与串口身份回复中提供 `apiVersion: 2`、基于 eFuse 的稳定 `deviceId` 以及 `tokenState`/`tokenRequired`。它新增只读的 `GET /api/v1/auth` 检查；token 读取失败时按失败关闭处理；串口写入 token 前会校验；新增 `token.clear`；通知队列满时返回 503 或 `ok:false`，而不是淘汰旧通知。详见[设备协议](docs/development/engineering/agent-notice-protocol.zh_CN.md)。
 
 ## 安装与接入
 

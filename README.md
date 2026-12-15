@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2ea44f?style=flat-square"></a>
-  <a href="#build-and-test"><img alt="Firmware 0.4.5" src="https://img.shields.io/badge/firmware-0.4.5-94a3b8?style=flat-square"></a>
+  <a href="#build-and-test"><img alt="Firmware 0.4.6" src="https://img.shields.io/badge/firmware-0.4.6-94a3b8?style=flat-square"></a>
   <a href="docs/development/engineering/build-and-test.md"><img alt="ESP-IDF 5.5.3" src="https://img.shields.io/badge/ESP--IDF-5.5.3-blue?style=flat-square"></a>
   <a href="https://github.com/DHLlib/Agent-Notice"><img alt="Host tooling: Agent Notice" src="https://img.shields.io/badge/host%20tooling-Agent%20Notice-5eead4?style=flat-square"></a>
   <a href="https://github.com/FoloToy/ai-passport"><img alt="Upstream: FoloToy AI Passport" src="https://img.shields.io/badge/upstream-FoloToy%20AI%20Passport-64748b?style=flat-square"></a>
@@ -38,10 +38,14 @@
 - **Six agents on one board** — sessions from DSH, Kimi Code, Claude Code, OpenClaw, Hermes, and Codex, grouped by `Agent/Project`; running is orange, done is green, failed is red, and idle sessions stay hidden.
 - **Two screens** — the session board and the Agent summary; both scroll with the up/down keys when they overflow.
 - **Source slots that stay stable** — up to 8 sources, 8 sessions per source, and 16 sessions on the merged board. When all 8 source slots are busy, a new source is rejected (`tracked:false`) instead of evicting an active one; a silent source expires after 20 seconds.
-- **Local-only transport** — HTTP endpoints (`/api/v1/health`, `/api/v1/status`, `/api/v1/notify`, `/api/v1/sessions`) and the USB `@PASSPORT` serial protocol. Assistant reply bodies are never sent to the device.
+- **Local-only transport** — HTTP endpoints (`/api/v1/health`, `/api/v1/status`, `/api/v1/auth`, `/api/v1/notify`, `/api/v1/sessions`) and the USB `@PASSPORT` serial protocol. Optional token protection uses the `X-Passport-Token` header. Assistant reply bodies are never sent to the device.
 - **Heap-aware UI** — LVGL rows are created on demand and only for the visible page, so memory follows the current data.
 
-Current firmware version: **0.4.5**.
+Current firmware version: **0.4.6**.
+
+## Device protocol
+
+Firmware 0.4.6 exposes `apiVersion: 2`, a stable eFuse-based `deviceId`, and `tokenState`/`tokenRequired` in the health and serial identity replies. It adds a read-only `GET /api/v1/auth` check, makes token reads fail closed, validates serial token writes, adds `token.clear`, and returns 503/`ok:false` when the notification queue is full instead of dropping older entries. See the [device protocol](docs/development/engineering/agent-notice-protocol.md) for details.
 
 ## Install and integrate
 
