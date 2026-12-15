@@ -3,28 +3,41 @@
 // 这里不调用任何 ESP-IDF API，也不持锁：调用方负责串行化对 sources 的访问。
 #include "agent_board.h"
 
-#include <stdio.h>
 #include <string.h>
 
 #define AGENT_BOARD_MAX_MERGED (AGENT_NOTIFY_SOURCE_MAX * AGENT_NOTIFY_SOURCE_SESSIONS)
 
+// 重建与排序用的静态暂存区。调用方保证同一时刻只有一次 rebuild，
+// 因此用紧凑候选代替整条会话副本，避免每次重建都复制 64 × 164 字节。
 typedef struct {
-    char source[AGENT_NOTIFY_SOURCE_NAME_MAX];
-    char name[AGENT_NOTIFY_PROJECT_MAX];
-    int rank;
-} agent_project_rank_t;
+    uint8_t source;
+    uint8_t session;
+    uint8_t group;
+    uint8_t rank;
+} board_candidate_t;
 
-// 合并与排序用的静态暂存区。放在 .bss 而不是栈上：最大约 32 条会话，
-// 单条超过 150 字节，整块放栈会撑爆 httpd/UI 任务的栈。
-static agent_notify_session_t s_merged[AGENT_BOARD_MAX_MERGED];
-static agent_project_rank_t s_projects[AGENT_BOARD_MAX_MERGED];
-static int s_project_count;
+typedef struct {
+    const char *source;
+    const char *project;
+    uint8_t rank;
+} board_group_t;
+
+static board_candidate_t s_candidates[AGENT_BOARD_MAX_MERGED];
+static board_group_t s_groups[AGENT_BOARD_MAX_MERGED];
+static int s_group_count;
+
+_Static_assert(AGENT_BOARD_MAX_MERGED <= UINT8_MAX, "candidate and group indices must fit in uint8_t");
 
 static void board_copy_text(char *dst, size_t dst_size, const char *src)
 {
     if (dst_size == 0) return;
     if (!src) src = "";
-    snprintf(dst, dst_size, "%s", src);
+    size_t length = 0;
+    while (length + 1 < dst_size && src[length] != '\0') {
+        ++length;
+    }
+    memcpy(dst, src, length);
+    dst[length] = '\0';
 }
 
 agent_notify_session_state_t agent_board_parse_state(const char *state)
@@ -62,14 +75,17 @@ bool agent_board_equal(const agent_notify_board_t *left, const agent_notify_boar
     return true;
 }
 
-void agent_board_prune(agent_source_t *sources, int source_max, int64_t now_us, int64_t ttl_us)
+bool agent_board_prune(agent_source_t *sources, int source_max, int64_t now_us, int64_t ttl_us)
 {
-    if (!sources) return;
+    if (!sources) return false;
+    bool changed = false;
     for (int i = 0; i < source_max; ++i) {
         if (sources[i].last_seen_us == 0) continue;
         if (now_us - sources[i].last_seen_us <= ttl_us) continue;
         memset(&sources[i], 0, sizeof(sources[i]));
+        changed = true;
     }
+    return changed;
 }
 
 int agent_board_find_source(const agent_source_t *sources, int source_max, const char *name)
@@ -95,60 +111,79 @@ int agent_board_pick_slot(agent_source_t *sources, int source_max, const char *n
     return -1;
 }
 
-static int project_rank(const char *source, const char *project)
+static const agent_notify_session_t *candidate_session(const agent_source_t *sources,
+                                                       const board_candidate_t *candidate)
 {
-    for (int i = 0; i < s_project_count; ++i) {
-        if (strcmp(s_projects[i].source, source) == 0 &&
-            strcmp(s_projects[i].name, project) == 0) return s_projects[i].rank;
-    }
-    return 3;
+    return &sources[candidate->source].sessions[candidate->session];
 }
 
-static void build_project_ranks(int total)
+static void build_project_ranks(const agent_source_t *sources, int total)
 {
-    s_project_count = 0;
+    s_group_count = 0;
     for (int i = 0; i < total; ++i) {
+        board_candidate_t *candidate = &s_candidates[i];
+        const agent_notify_session_t *session = candidate_session(sources, candidate);
+        const char *source_name = sources[candidate->source].name;
         int slot = -1;
-        for (int j = 0; j < s_project_count; ++j) {
-            if (strcmp(s_projects[j].source, s_merged[i].source) == 0 &&
-                strcmp(s_projects[j].name, s_merged[i].project) == 0) {
+        for (int j = 0; j < s_group_count; ++j) {
+            if (strcmp(s_groups[j].source, source_name) == 0 &&
+                strcmp(s_groups[j].project, session->project) == 0) {
                 slot = j;
                 break;
             }
         }
-        if (slot < 0 && s_project_count < AGENT_BOARD_MAX_MERGED) {
-            slot = s_project_count++;
-            board_copy_text(s_projects[slot].source, sizeof(s_projects[slot].source), s_merged[i].source);
-            board_copy_text(s_projects[slot].name, sizeof(s_projects[slot].name), s_merged[i].project);
-            s_projects[slot].rank = 3;
+        int rank = agent_board_state_rank(session->state);
+        if (slot < 0) {
+            slot = s_group_count++;
+            s_groups[slot].source = source_name;
+            s_groups[slot].project = session->project;
+            s_groups[slot].rank = (uint8_t)rank;
+        } else if (rank < s_groups[slot].rank) {
+            s_groups[slot].rank = (uint8_t)rank;
         }
-        if (slot >= 0) {
-            int rank = agent_board_state_rank(s_merged[i].state);
-            if (rank < s_projects[slot].rank) s_projects[slot].rank = rank;
-        }
+        candidate->group = (uint8_t)slot;
+    }
+    for (int i = 0; i < total; ++i) {
+        s_candidates[i].rank = s_groups[s_candidates[i].group].rank;
     }
 }
 
-static int session_cmp(const agent_notify_session_t *left, const agent_notify_session_t *right)
+static int candidate_cmp(const agent_source_t *sources, const board_candidate_t *left,
+                         const board_candidate_t *right)
 {
-    int left_project = project_rank(left->source, left->project);
-    int right_project = project_rank(right->source, right->project);
-    if (left_project != right_project) return left_project - right_project;
+    if (left->rank != right->rank) return (int)left->rank - (int)right->rank;
 
-    int source_cmp = strcmp(left->source, right->source);
-    if (source_cmp != 0) return source_cmp;
+    const char *left_source = sources[left->source].name;
+    const char *right_source = sources[right->source].name;
+    int cmp = strcmp(left_source, right_source);
+    if (cmp != 0) return cmp;
 
-    int project_cmp = strcmp(left->project, right->project);
-    if (project_cmp != 0) return project_cmp;
+    const agent_notify_session_t *left_session = candidate_session(sources, left);
+    const agent_notify_session_t *right_session = candidate_session(sources, right);
+    cmp = strcmp(left_session->project, right_session->project);
+    if (cmp != 0) return cmp;
 
-    int left_state = agent_board_state_rank(left->state);
-    int right_state = agent_board_state_rank(right->state);
+    int left_state = agent_board_state_rank(left_session->state);
+    int right_state = agent_board_state_rank(right_session->state);
     if (left_state != right_state) return left_state - right_state;
 
-    int session_cmp = strcmp(left->session, right->session);
-    if (session_cmp != 0) return session_cmp;
+    cmp = strcmp(left_session->session, right_session->session);
+    if (cmp != 0) return cmp;
 
-    return strcmp(left->id, right->id);
+    return strcmp(left_session->id, right_session->id);
+}
+
+static void sort_candidates(const agent_source_t *sources, int total)
+{
+    for (int i = 1; i < total; ++i) {
+        board_candidate_t key = s_candidates[i];
+        int j = i - 1;
+        while (j >= 0 && candidate_cmp(sources, &s_candidates[j], &key) > 0) {
+            s_candidates[j + 1] = s_candidates[j];
+            --j;
+        }
+        s_candidates[j + 1] = key;
+    }
 }
 
 void agent_board_rebuild(const agent_source_t *sources, int source_max, agent_notify_board_t *board)
@@ -161,28 +196,23 @@ void agent_board_rebuild(const agent_source_t *sources, int source_max, agent_no
             if (total >= AGENT_BOARD_MAX_MERGED) break;
             // Idle 表示“没有任务可展示”，不上屏。
             if (sources[source].sessions[i].state == AGENT_SESSION_IDLE) continue;
-            s_merged[total] = sources[source].sessions[i];
-            board_copy_text(s_merged[total].source, sizeof(s_merged[total].source), sources[source].name);
+            s_candidates[total].source = (uint8_t)source;
+            s_candidates[total].session = (uint8_t)i;
             ++total;
         }
     }
 
     // 稳定的项目顺序，避免来源快照交替到达时看板来回跳。
-    build_project_ranks(total);
-    for (int i = 1; i < total; ++i) {
-        agent_notify_session_t key = s_merged[i];
-        int j = i - 1;
-        while (j >= 0 && session_cmp(&s_merged[j], &key) > 0) {
-            s_merged[j + 1] = s_merged[j];
-            --j;
-        }
-        s_merged[j + 1] = key;
-    }
+    build_project_ranks(sources, total);
+    sort_candidates(sources, total);
 
     agent_notify_board_t next = { 0 };
     next.count = total > AGENT_NOTIFY_SESSION_MAX ? AGENT_NOTIFY_SESSION_MAX : total;
     for (int i = 0; i < next.count; ++i) {
-        next.sessions[i] = s_merged[i];
+        const board_candidate_t *candidate = &s_candidates[i];
+        const agent_source_t *source = &sources[candidate->source];
+        next.sessions[i] = source->sessions[candidate->session];
+        board_copy_text(next.sessions[i].source, sizeof(next.sessions[i].source), source->name);
         switch (next.sessions[i].state) {
         case AGENT_SESSION_RUNNING: next.running++; break;
         case AGENT_SESSION_DONE: next.done++; break;

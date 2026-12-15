@@ -201,14 +201,6 @@ static void destroy_board_row(int i)
     row->status = NULL;
 }
 
-static void destroy_board_rows(void)
-{
-    while (s_rows_created > 0) {
-        --s_rows_created;
-        destroy_board_row(s_rows_created);
-    }
-}
-
 static void build_rows(void)
 {
     memset(s_rows, 0, sizeof(s_rows));
@@ -274,6 +266,7 @@ static void create_agent_row(int i)
 {
     agent_row_t *row = &s_agent_rows[i];
     int y = i * 54;
+    memset(&row->stats, 0, sizeof(row->stats));
 
     row->ring = lv_obj_create(s_agents);
     lv_obj_set_pos(row->ring, 12, y);
@@ -311,14 +304,6 @@ static void destroy_agent_row(int i)
     row->name = NULL;
     row->active = NULL;
     row->counts1 = NULL;
-}
-
-static void destroy_agent_rows(void)
-{
-    while (s_agent_rows_created > 0) {
-        --s_agent_rows_created;
-        destroy_agent_row(s_agent_rows_created);
-    }
 }
 
 static void build_agents_page(void)
@@ -504,7 +489,6 @@ static void refresh_board(void)
     if (s_board_snapshot.revision == s_board_rev) return;
     s_board_rev = s_board_snapshot.revision;
     if (s_page == PAGE_AGENTS) {
-        destroy_agent_rows();
         apply_page_visibility(PAGE_SESSIONS);
     }
     wake_screen();
@@ -538,7 +522,12 @@ static void refresh_agents(void)
     for (int i = 0; i < count; ++i) {
         agent_row_t *row = &s_agent_rows[i];
 
+        agent_notify_source_stats_t previous = row->stats;
         row->stats = s_board_snapshot.sources[i];
+        bool counts_changed = previous.total != row->stats.total ||
+                              previous.running != row->stats.running ||
+                              previous.done != row->stats.done ||
+                              previous.error != row->stats.error;
         if (row->stats.active) ++active;
 
         char total[8];
@@ -565,7 +554,8 @@ static void refresh_agents(void)
         set_visible(row->name, true);
         set_visible(row->active, true);
         set_visible(row->counts1, true);
-        lv_obj_invalidate(row->ring);
+        // 时间文本每秒变化不应触发圆弧重绘，只在计数变化时失效。
+        if (counts_changed) lv_obj_invalidate(row->ring);
     }
 
     set_visible(s_agents_empty, count == 0);
@@ -578,14 +568,12 @@ static void refresh_agents(void)
 static void set_page(page_t page)
 {
     if (page == s_page) return;
+    // 行对象跨页保留，切页只切换容器可见性，避免每次按键重新分配 LVGL 对象。
     apply_page_visibility(page);
     if (page == PAGE_AGENTS) {
-        destroy_board_rows();
         s_agents_read_at = 0;
         refresh_agents();
     } else {
-        destroy_agent_rows();
-        s_board_rev = UINT32_MAX;
         refresh_board();
     }
 }

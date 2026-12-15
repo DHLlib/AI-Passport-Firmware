@@ -74,8 +74,9 @@ int agent_board_state_rank(agent_notify_session_state_t state);
 // 两份看板在内容上是否等价（忽略 revision）。
 bool agent_board_equal(const agent_notify_board_t *left, const agent_notify_board_t *right);
 
-// 清空超过 ttl_us 未上报的来源；now_us 由调用方注入，便于测试。
-void agent_board_prune(agent_source_t *sources, int source_max, int64_t now_us, int64_t ttl_us);
+// 清空超过 ttl_us 未上报的来源；返回是否清理了至少一个来源。
+// now_us 由调用方注入，便于测试。
+bool agent_board_prune(agent_source_t *sources, int source_max, int64_t now_us, int64_t ttl_us);
 
 // 按名字查找来源，返回下标，未找到返回 -1。
 int agent_board_find_source(const agent_source_t *sources, int source_max, const char *name);

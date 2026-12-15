@@ -134,7 +134,10 @@ static void rebuild_board_locked(void)
 
 static void prune_sources_locked(void)
 {
-    agent_board_prune(s_sources, AGENT_SOURCE_MAX, esp_timer_get_time(), AGENT_SOURCE_TTL_US);
+    if (agent_board_prune(s_sources, AGENT_SOURCE_MAX, esp_timer_get_time(), AGENT_SOURCE_TTL_US)) {
+        // 清理掉来源可能移除可见会话，即使之后没有写入也要重建。
+        rebuild_board_locked();
+    }
 }
 
 static agent_source_t *find_source_locked(const char *name)
@@ -861,8 +864,8 @@ void agent_notify_get_board(agent_notify_board_t *out)
     memset(out, 0, sizeof(*out));
     if (!s_board_lock) return;
     xSemaphoreTake(s_board_lock, portMAX_DELAY);
+    // 写入路径会自己重建；查询路径只有 prune 清理掉来源时才需要重建。
     prune_sources_locked();
-    rebuild_board_locked();
     *out = s_board;
 
     out->source_count = 0;
