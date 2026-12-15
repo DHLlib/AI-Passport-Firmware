@@ -4,23 +4,13 @@
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 
-// 看板的数据结构与纯逻辑在 agent_board.h 里，那一层不依赖 ESP-IDF，可宿主测试。
+// 看板与协议的数据结构/纯逻辑分别在 agent_board.h、agent_protocol.h 里，
+// 那两层不依赖 ESP-IDF，可在宿主机上测试。
 #include "agent_board.h"
+#include "agent_protocol.h"
 
 #include <stdbool.h>
 #include <stdint.h>
-
-typedef enum {
-    AGENT_NOTIFY_INFO = 0,
-    AGENT_NOTIFY_SUCCESS,
-    AGENT_NOTIFY_ERROR,
-} agent_notify_status_t;
-
-typedef struct {
-    char title[AGENT_NOTIFY_TITLE_MAX];
-    char summary[AGENT_NOTIFY_SUMMARY_MAX];
-    agent_notify_status_t status;
-} agent_notify_event_t;
 
 typedef struct {
     bool started;

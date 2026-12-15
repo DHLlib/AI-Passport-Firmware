@@ -88,6 +88,10 @@ run_static_checks() {
         -o "${test_dir}/test_agent_board"
     "${test_dir}/test_agent_board"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_agent_protocol.c main/agent_protocol.c \
+        -o "${test_dir}/test_agent_protocol"
+    "${test_dir}/test_agent_protocol"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/test_key_guard.c -o "${test_dir}/test_key_guard"
     "${test_dir}/test_key_guard"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Icomponents/bsp/src \
