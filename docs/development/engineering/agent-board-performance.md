@@ -13,8 +13,9 @@ behavior unchanged: 250 ms board updates, the 20 s source TTL, sound cues on
 state changes, the 1 s agent-age refresh, the 2.5 s toast, scrolling, and page
 switching.
 
-Target hardware: ESP32-C3 with no PSRAM and about 43 KB of steady-state free
-heap.
+Target hardware: ESP32-C3 with no PSRAM. At the time of this design, the
+steady-state free heap was about 43 KB; the implementation removes about 14 KB
+of static scratch (see section 6).
 
 ## 1. Constraints
 
@@ -253,10 +254,11 @@ After flashing an approved build, verify:
 - A fixed 8-source x 8-session payload with distinct projects per source, and an
   idle 60 s interval, comparing board latency and `agent_notify` cost before and
   after. The busy interval must contain the 64-group construction.
-- `/api/v1/health` heap fields, minimum free heap, largest free block, and task
-  stack high-water marks. A single `free_heap` sample is not a CPU or
-  fragmentation measurement; if an internal debug counter is added, keep it out
-  of the public protocol.
+- `/api/v1/health` currently exposes `free_heap` only. Minimum-ever free heap,
+  largest free block, and task stack high-water marks are not exposed by the
+  current public API; capturing them requires a temporary diagnostic build
+  (keep any added diagnostic counters out of the public protocol). A single
+  `free_heap` sample is not a CPU or fragmentation measurement.
 - 20 s TTL expiry, 250 ms board updates, 1 s agent ages, the 5 s age color
   threshold, the 2.5 s toast, audio cues, scrolling, page switching, menu exit
   and re-entry, wake-from-screen-off, and a long interleaved run for heap and
